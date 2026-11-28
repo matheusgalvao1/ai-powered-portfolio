@@ -227,6 +227,7 @@ describe("toolLabel", () => {
     expect(toolLabel("get_contact_information")).toBe(
       "Looking up contact info",
     );
+    expect(toolLabel("list_projects")).toBe("Reviewing projects");
     expect(toolLabel("some_future_tool")).toBe("Using some_future_tool");
     expect(toolLabel(undefined)).toBe("Using a tool");
   });

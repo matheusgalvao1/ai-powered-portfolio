@@ -9,7 +9,9 @@ import {
 } from "@portfolio/agent";
 import {
   createGetContactInformationTool,
+  createListProjectsTool,
   createToolRegistry,
+  type PortfolioProject,
 } from "@portfolio/tools";
 import { contactConfig } from "@portfolio/config";
 import type { ConversationMessage } from "@portfolio/shared";
@@ -27,6 +29,9 @@ type PortfolioAgentOptions = {
   temperature?: number;
   maxIterations: number;
   maxToolCalls: number;
+  // Undefined when knowledge/portfolio.json is absent or invalid; the tool is
+  // then left out of the registry entirely rather than answering empty.
+  projects?: PortfolioProject[] | undefined;
 };
 
 export type PortfolioAgent = {
@@ -43,6 +48,7 @@ export type PortfolioAgent = {
 export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioAgent {
   const registry = createToolRegistry([
     createGetContactInformationTool(contactConfig),
+    ...(options.projects ? [createListProjectsTool(options.projects)] : []),
   ]);
 
   const step = createOpenAICompatibleStep({

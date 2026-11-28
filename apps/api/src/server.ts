@@ -5,6 +5,7 @@ import express from "express";
 import { complete } from "@portfolio/agent";
 import { createPortfolioAgent } from "./agent.js";
 import { buildSystemPrompt } from "./prompt.js";
+import { loadPortfolioProjects } from "./portfolio.js";
 import { createSessionStore } from "./sessionStore.js";
 import { createPostgresSessionStore } from "./postgresStore.js";
 import { createSqlBudgetLedger } from "./budget.js";
@@ -34,10 +35,12 @@ const apiDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRootDir = join(apiDir, "../..");
 
 const knowledgeBase = readFileSync(join(repoRootDir, "knowledge/knowledge-base.md"), "utf8");
+const projects = loadPortfolioProjects(join(repoRootDir, "knowledge/portfolio.json"));
 
 const systemPrompt = buildSystemPrompt({
   systemPromptPath: join(apiDir, "prompts/system.md"),
   knowledgeBase,
+  includesProjects: projects !== undefined,
 });
 const summarizerPrompt = readFileSync(
   join(apiDir, "prompts/summarizer.md"),
@@ -57,6 +60,7 @@ const agent = createPortfolioAgent({
   temperature: modelConfig.temperature,
   maxIterations: agentConfig.maxIterations,
   maxToolCalls: agentConfig.maxToolCalls,
+  projects,
 });
 
 function createConfiguredSessionStore() {

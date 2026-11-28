@@ -14,4 +14,7 @@ prd-ai-powered-portfolio.md
 # Real personal content synced from Notion (contains name, DOB, email, etc.);
 # regenerate locally with `pnpm sync:notion`
 knowledge/knowledge-base.md
+# Curated project artifact for the list_projects tool; regenerate with
+# `pnpm sync:github`. The allow list lives in scripts/projects.config.ts.
+knowledge/portfolio.json
 .neon
