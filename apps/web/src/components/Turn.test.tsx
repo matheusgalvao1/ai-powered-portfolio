@@ -145,7 +145,7 @@ describe("ActivityRow", () => {
 
 describe("orb state mapping", () => {
   it("keeps one orb shape and changes motion by state", () => {
-    expect(assistantOrbState("pending", false)).toBe("solving");
+    expect(assistantOrbState("pending", false)).toBe("connecting");
     expect(assistantOrbState("streaming", false)).toBe("connecting");
     expect(assistantOrbState("streaming", true)).toBe("connecting");
     expect(assistantOrbState("done", true)).toBe("connecting");

@@ -9,8 +9,9 @@ export function assistantOrbState(
   status: UiMessage["status"],
   final: boolean,
 ): OrbState {
+  // No model/tool event has arrived yet, so the turn is still idle.
   if (status === "pending") {
-    return "solving";
+    return "connecting";
   }
   // The client does not learn whether a text was the final answer until the
   // model call ends, so streaming text is provisionally treated as the answer
