@@ -79,19 +79,75 @@ function conversationToMessages(
   return messages;
 }
 
+const SUMMARY_TAG_PATTERN = /<\/?earlier_conversation_summary>/gi;
+
+// The summary is derived from visitor text, so its own tags must never be
+// able to close the block early. Strip them wherever the summary is handled.
+export function stripSummaryTags(text: string): string {
+  return text.replace(SUMMARY_TAG_PATTERN, "");
+}
+
+function summaryBlock(summary: string): string {
+  return `<earlier_conversation_summary>\n${stripSummaryTags(summary).trim()}\n</earlier_conversation_summary>`;
+}
+
+// Put the summary at the top of the first user message of the final list.
+// When the list starts with an assistant row (a window that dropped its
+// question), the block gets its own user message instead of being attached to
+// an assistant turn.
+function withSummaryBlock(
+  messages: AgentMessage[],
+  summary: string | null,
+): AgentMessage[] {
+  if (!summary || summary.trim().length === 0) {
+    return messages;
+  }
+
+  const block = summaryBlock(summary);
+  const first = messages[0];
+
+  if (first === undefined || first.role !== "user") {
+    return [{ role: "user", content: block }, ...messages];
+  }
+
+  if (typeof first.content === "string") {
+    return [
+      { role: "user", content: `${block}\n\n${first.content}` },
+      ...messages.slice(1),
+    ];
+  }
+
+  const parts = first.content.map((part) => ({ ...part })) as UserContentPart[];
+  const textIndex = parts.findIndex((part) => part.type === "text");
+  if (textIndex === -1) {
+    parts.unshift({ type: "text", text: block });
+  } else {
+    const textPart = parts[textIndex] as { type: "text"; text: string };
+    parts[textIndex] = {
+      type: "text",
+      text: `${block}\n\n${textPart.text}`,
+    };
+  }
+
+  return [{ role: "user", content: parts }, ...messages.slice(1)];
+}
+
 export function createInitialState(
   message: string,
   conversation: ConversationMessage[],
   attachments: UserAttachment[] = [],
+  summary: string | null = null,
 ): AgentState {
+  const messages = [
+    ...conversationToMessages(conversation),
+    createUserMessage(message, attachments),
+  ];
+
   return {
     status: "running",
     steps: 0,
     toolCallsUsed: 0,
-    messages: [
-      ...conversationToMessages(conversation),
-      createUserMessage(message, attachments),
-    ],
+    messages: withSummaryBlock(messages, summary),
     assistantMessages: [],
     answer: "",
     truncated: false,
