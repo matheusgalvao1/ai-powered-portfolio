@@ -14,10 +14,13 @@ export type SummarizerResult = {
 };
 
 export type Summarizer = {
-  summarize(input: {
-    previousSummary: string | null;
-    turns: readonly Turn[];
-  }): Promise<SummarizerResult>;
+  summarize(
+    input: {
+      previousSummary: string | null;
+      turns: readonly Turn[];
+    },
+    options?: { retryLength?: boolean },
+  ): Promise<SummarizerResult>;
 };
 
 export type SummaryCompletion = (input: {
@@ -74,6 +77,7 @@ export function formatTurns(turns: readonly Turn[]): string {
 export function buildSummaryInput(
   previousSummary: string | null,
   turns: readonly Turn[],
+  retryLength = false,
 ): string {
   return [
     "<existing_summary>",
@@ -83,6 +87,12 @@ export function buildSummaryInput(
     "<turns_to_fold>",
     formatTurns(turns),
     "</turns_to_fold>",
+    ...(retryLength
+      ? [
+          "",
+          "The previous attempt was too long. Write at most 250 words.",
+        ]
+      : []),
   ].join("\n");
 }
 
@@ -95,22 +105,36 @@ export function normalizeSummaryText(text: string): string {
   return stripSummaryTags(withoutFences).trim();
 }
 
-export function isAcceptableSummary(
+export type SummaryRejection = "finish" | "empty" | "heading" | "length";
+
+// Which acceptance rule failed, if any. Length is separate so one too-long
+// summary can be retried instead of counting as a failure.
+export function summaryRejection(
   result: SummarizerResult,
   options: { summaryMaxChars: number },
-): boolean {
+): SummaryRejection | null {
   if (normalizeStopReason(result.finishReason) !== "stop") {
-    return false;
+    return "finish";
   }
 
   const text = normalizeSummaryText(result.text);
   if (text.length === 0) {
-    return false;
+    return "empty";
   }
   if (!SUMMARY_HEADINGS.some((heading) => text.includes(heading))) {
-    return false;
+    return "heading";
   }
-  return text.length <= options.summaryMaxChars;
+  if (text.length > options.summaryMaxChars) {
+    return "length";
+  }
+  return null;
+}
+
+export function isAcceptableSummary(
+  result: SummarizerResult,
+  options: { summaryMaxChars: number },
+): boolean {
+  return summaryRejection(result, options) === null;
 }
 
 export function createSummarizer({
@@ -127,7 +151,7 @@ export function createSummarizer({
   timeoutMs?: number;
 }): Summarizer {
   return {
-    async summarize({ previousSummary, turns }) {
+    async summarize({ previousSummary, turns }, options = {}) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -135,7 +159,14 @@ export function createSummarizer({
         const result = await completeFn({
           messages: [
             { role: "system", content: systemPrompt },
-            { role: "user", content: buildSummaryInput(previousSummary, turns) },
+            {
+              role: "user",
+              content: buildSummaryInput(
+                previousSummary,
+                turns,
+                options.retryLength === true,
+              ),
+            },
           ],
           maxOutputTokens,
           temperature,

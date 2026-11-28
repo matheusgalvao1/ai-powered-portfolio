@@ -80,6 +80,27 @@ describe.skipIf(!DATABASE_URL)("Postgres SessionStore integration", () => {
     }
   });
 
+  it("loads the oldest rows for compaction and reports a backlog", async () => {
+    const store = createPostgresSessionStore({ connectionString: DATABASE_URL! });
+    try {
+      for (let index = 1; index <= 401; index += 1) {
+        await store.appendMessage(
+          SESSION_ID,
+          index % 2 === 1 ? "user" : "assistant",
+          `m${index}`,
+        );
+      }
+
+      const context = await store.loadCompactionContext(SESSION_ID);
+      expect(context.truncated).toBe(true);
+      expect(context.rows).toHaveLength(400);
+      expect(context.rows[0]).toMatchObject({ seq: 1, role: "user" });
+      expect(context.rows.at(-1)?.seq).toBe(400);
+    } finally {
+      await store.close();
+    }
+  }, 30_000);
+
   it("returns the summary, the cursor and only the rows after it", async () => {
     const store = createPostgresSessionStore({ connectionString: DATABASE_URL! });
     try {
@@ -104,6 +125,9 @@ describe.skipIf(!DATABASE_URL)("Postgres SessionStore integration", () => {
           { seq: 4, role: "assistant", content: "a2" },
         ],
       });
+      expect(
+        (await store.loadCompactionContext(SESSION_ID)).rows.map((row) => row.seq),
+      ).toEqual([3, 4]);
 
       // A stale writer must not move the cursor or replace the summary.
       expect(

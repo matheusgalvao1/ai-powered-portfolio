@@ -184,6 +184,63 @@ export function createPostgresSessionStore({
       };
     },
 
+    async loadCompactionContext(sessionId) {
+      assertSessionId(sessionId);
+      // One statement, like the request path: the summary, cursor and rows
+      // must come from the same moment. Oldest rows first, one extra to
+      // detect a backlog.
+      const { rows } = await pool.query<QueryRow>(
+        `SELECT s.summary AS summary,
+                s.summary_through_seq AS summary_through_seq,
+                m.seq AS seq,
+                m.role AS role,
+                m.content AS content
+         FROM sessions s
+         LEFT JOIN LATERAL (
+           SELECT seq, role, content
+           FROM messages
+           WHERE session_id = s.id
+             AND seq > s.summary_through_seq
+             AND role IN ('user', 'assistant')
+           ORDER BY seq ASC
+           LIMIT $2
+         ) m ON true
+         WHERE s.id = $1
+         ORDER BY m.seq ASC`,
+        [sessionId, CONTEXT_ROW_LIMIT + 1],
+      );
+      if (rows.length === 0) {
+        return {
+          summary: null,
+          summaryThroughSeq: 0,
+          rows: [],
+          truncated: false,
+        };
+      }
+
+      const messages = rows
+        .filter(
+          (row) =>
+            row.seq !== null && row.seq !== undefined && row.content !== null,
+        )
+        .map((row) => ({
+          seq: numberValue(row.seq),
+          role:
+            row.role === "assistant"
+              ? ("assistant" as const)
+              : ("user" as const),
+          content: row.content!,
+        }));
+      const truncated = messages.length > CONTEXT_ROW_LIMIT;
+
+      return {
+        summary: rows[0]?.summary ?? null,
+        summaryThroughSeq: numberValue(rows[0]?.summary_through_seq),
+        rows: truncated ? messages.slice(0, CONTEXT_ROW_LIMIT) : messages,
+        truncated,
+      };
+    },
+
     async saveSummary(sessionId, input) {
       assertSessionId(sessionId);
       // Compare-and-swap on the cursor. updated_at is intentionally untouched:

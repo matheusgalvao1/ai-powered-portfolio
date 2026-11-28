@@ -264,10 +264,123 @@ describe("createCompactionService", () => {
     expect(lines).not.toContain("A visitor asked.");
   });
 
+  it("folds a backlog from the oldest rows without skipping a seq", async () => {
+    const store = createSessionStore({ dbPath: ":memory:" });
+    const summarizer = makeSummarizer();
+    // 500 rows = 250 turns, above the 400-row compaction bound.
+    for (let index = 1; index <= 500; index += 1) {
+      await store.appendMessage(
+        SESSION_ID,
+        index % 2 === 1 ? "user" : "assistant",
+        "x".repeat(20),
+      );
+    }
+    const service = makeService({
+      store,
+      summarizer,
+      ledger: makeLedger(),
+      config: {
+        ...CONFIG,
+        // A backlog skips the trigger and the target, so both are irrelevant.
+        historyTriggerTokens: 1_000_000,
+        historyTargetTokens: 0,
+        historyMinVerbatimTurns: 2,
+        compactionMaxFoldTokens: 12_000,
+        summaryMaxChars: 6_000,
+      },
+    });
+
+    await service.maybeCompact(SESSION_ID, "1.1.1.1");
+
+    const plans = (
+      summarizer.summarize.mock.calls as Array<
+        [{ turns: Array<{ startSeq: number; endSeq: number }> }]
+      >
+    ).map(([input]) => input.turns);
+    expect(plans).toHaveLength(2);
+    expect(plans[0]?.[0]?.startSeq).toBe(1);
+    expect(plans[0]?.at(-1)?.endSeq).toBe(396);
+    expect(plans[1]?.[0]?.startSeq).toBe(397);
+    expect(plans[1]?.at(-1)?.endSeq).toBe(496);
+    expect((await store.loadModelContext(SESSION_ID)).summaryThroughSeq).toBe(496);
+  });
+
+  it("retries once when the only failure is length, billing both calls", async () => {
+    const store = createSessionStore({ dbPath: ":memory:" });
+    const summarizer = makeSummarizer();
+    const tooLong = `${VALID}\n${"x".repeat(5_000)}`;
+    summarizer.summarize
+      .mockResolvedValueOnce({
+        text: tooLong,
+        finishReason: "stop",
+        usage: { inputTokens: 10, outputTokens: 5 },
+      })
+      .mockResolvedValueOnce({
+        text: VALID,
+        finishReason: "stop",
+        usage: { inputTokens: 11, outputTokens: 6 },
+      });
+    const ledger = makeLedger();
+    await seedTurns(store, 2);
+    const service = makeService({ store, summarizer, ledger });
+
+    await service.maybeCompact(SESSION_ID, "1.1.1.1");
+
+    expect(summarizer.summarize).toHaveBeenCalledTimes(2);
+    expect(summarizer.summarize.mock.calls[1]?.[1]).toEqual({
+      retryLength: true,
+    });
+    expect(ledger.record).toHaveBeenNthCalledWith(1, "1.1.1.1", SESSION_ID, {
+      inputTokens: 10,
+      outputTokens: 5,
+    });
+    expect(ledger.record).toHaveBeenNthCalledWith(2, "1.1.1.1", SESSION_ID, {
+      inputTokens: 11,
+      outputTokens: 6,
+    });
+    expect((await store.loadModelContext(SESSION_ID)).summary).toBe(VALID);
+  });
+
+  it("retries a too-long summary at most once and counts one failure", async () => {
+    const store = createSessionStore({ dbPath: ":memory:" });
+    const summarizer = makeSummarizer();
+    const tooLong = `${VALID}\n${"x".repeat(5_000)}`;
+    summarizer.summarize.mockResolvedValue({
+      text: tooLong,
+      finishReason: "stop",
+      usage: { inputTokens: 1, outputTokens: 1 },
+    });
+    await seedTurns(store, 4);
+    const service = makeService({ store, summarizer, ledger: makeLedger() });
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await service.maybeCompact(SESSION_ID, "1.1.1.1");
+    }
+
+    // Three attempts, two calls each; the fourth attempt is disabled.
+    expect(summarizer.summarize).toHaveBeenCalledTimes(6);
+    expect((await store.loadModelContext(SESSION_ID)).summary).toBeNull();
+  });
+
+  it("does not retry a rejection other than length", async () => {
+    const store = createSessionStore({ dbPath: ":memory:" });
+    const summarizer = makeSummarizer({
+      text: VALID,
+      finishReason: "content_filter",
+      usage: { inputTokens: 1, outputTokens: 1 },
+    });
+    await seedTurns(store, 2);
+    const service = makeService({ store, summarizer, ledger: makeLedger() });
+
+    await service.maybeCompact(SESSION_ID, "1.1.1.1");
+
+    expect(summarizer.summarize).toHaveBeenCalledTimes(1);
+  });
+
   it("never rejects when the store fails", async () => {
     const store = {
       ...createSessionStore({ dbPath: ":memory:" }),
-      loadModelContext: vi.fn(async () => {
+      loadCompactionContext: vi.fn(async () => {
         throw new Error("store down");
       }),
     } satisfies SessionStore;

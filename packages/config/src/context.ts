@@ -27,7 +27,7 @@ export const contextConfig = {
   // Larger than the summary we ask for because reasoning tokens count
   // against max_tokens on the configured models.
   summaryMaxOutputTokens: numberFromEnv("SUMMARY_MAX_OUTPUT_TOKENS", 2_000),
-  summaryMaxChars: numberFromEnv("SUMMARY_MAX_CHARS", 4_000),
+  summaryMaxChars: numberFromEnv("SUMMARY_MAX_CHARS", 6_000),
 } as const;
 
 export function validateContextConfig(config: typeof contextConfig): void {

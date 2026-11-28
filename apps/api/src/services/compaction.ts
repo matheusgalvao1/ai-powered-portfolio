@@ -4,8 +4,8 @@ import { groupTurns } from "../context/turns.js";
 import type { BudgetLedger } from "../budget.js";
 import type { ModelContext, SessionStore } from "../sessionStore.js";
 import {
-  isAcceptableSummary,
   normalizeSummaryText,
+  summaryRejection,
   type Summarizer,
   type SummarizerResult,
 } from "./summarizer.js";
@@ -73,20 +73,28 @@ export function createCompactionService({
   }
 
   async function runOnce(sessionId: string, clientKey: string): Promise<void> {
-    let context = await store.loadModelContext(sessionId);
-    if (estimateContext(context) < config.historyTriggerTokens) {
+    // The oldest rows, not the newest: with a backlog, the request window
+    // would skip the rows the summary has to cover next.
+    let context = await store.loadCompactionContext(sessionId);
+    if (!context.truncated && estimateContext(context) < config.historyTriggerTokens) {
       return;
     }
 
     for (let pass = 0; pass < MAX_PASSES; pass += 1) {
       const before = estimateContext(context);
-      if (pass > 0 && before <= config.historyTargetTokens) {
+      if (
+        pass > 0 &&
+        !context.truncated &&
+        before <= config.historyTargetTokens
+      ) {
         return;
       }
 
       const turns = groupTurns(context.rows);
       const plan = planFold(turns, summaryTokens(context.summary), {
-        targetTokens: config.historyTargetTokens,
+        // A backlog must make progress: fold as much as the batch limit
+        // allows instead of stopping at the usual target.
+        targetTokens: context.truncated ? 0 : config.historyTargetTokens,
         minVerbatimTurns: config.historyMinVerbatimTurns,
         maxFoldTokens: config.compactionMaxFoldTokens,
       });
@@ -109,6 +117,22 @@ export function createCompactionService({
           previousSummary: context.summary,
           turns: plan.fold,
         });
+        // Billed whether or not the summary is accepted.
+        if (result.usage) {
+          await ledger.record(clientKey, sessionId, result.usage);
+        }
+
+        // A summary that only failed the length limit is retried once with a
+        // tighter word budget; the same input otherwise.
+        if (summaryRejection(result, config) === "length") {
+          result = await summarizer.summarize(
+            { previousSummary: context.summary, turns: plan.fold },
+            { retryLength: true },
+          );
+          if (result.usage) {
+            await ledger.record(clientKey, sessionId, result.usage);
+          }
+        }
       } catch (error) {
         recordFailure(sessionId);
         logFailure(
@@ -121,18 +145,14 @@ export function createCompactionService({
         return;
       }
 
-      // Billed whether or not the summary is accepted.
-      if (result.usage) {
-        await ledger.record(clientKey, sessionId, result.usage);
-      }
-
-      if (!isAcceptableSummary(result, config)) {
+      const rejection = summaryRejection(result, config);
+      if (rejection !== null) {
         recordFailure(sessionId);
         logFailure(
           sessionId,
           pass + 1,
           "rejected",
-          `finish=${result.finishReason ?? "none"}`,
+          `rule=${rejection} finish=${result.finishReason ?? "none"}`,
           now().getTime() - startedAt,
         );
         return;
@@ -152,7 +172,7 @@ export function createCompactionService({
       }
 
       failures.delete(sessionId);
-      context = await store.loadModelContext(sessionId);
+      context = await store.loadCompactionContext(sessionId);
       console.log(
         `[compaction] completed session=${sessionId} pass=${pass + 1} ` +
           `turnsFolded=${plan.fold.length} before=${before} ` +

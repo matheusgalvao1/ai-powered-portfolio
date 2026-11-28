@@ -6,6 +6,7 @@ import {
   formatTurns,
   isAcceptableSummary,
   normalizeSummaryText,
+  summaryRejection,
   SUMMARY_HEADINGS,
 } from "./summarizer.js";
 
@@ -56,6 +57,15 @@ describe("buildSummaryInput", () => {
     expect(buildSummaryInput("previous", [])).toContain(
       "<existing_summary>\nprevious\n</existing_summary>",
     );
+  });
+
+  it("adds the length retry line at the end", () => {
+    const input = buildSummaryInput(null, [], true);
+    expect(
+      input.endsWith(
+        "The previous attempt was too long. Write at most 250 words.",
+      ),
+    ).toBe(true);
   });
 });
 
@@ -108,6 +118,24 @@ describe("isAcceptableSummary", () => {
         options,
       ),
     ).toBe(false);
+  });
+
+  it("classifies length separately from the other rules", () => {
+    expect(
+      summaryRejection(
+        { text: `${VALID}\n${"x".repeat(4_000)}`, finishReason: "stop" },
+        options,
+      ),
+    ).toBe("length");
+    expect(
+      summaryRejection({ text: VALID, finishReason: "stop" }, options),
+    ).toBeNull();
+    expect(
+      summaryRejection({ text: VALID, finishReason: "refusal" }, options),
+    ).toBe("finish");
+    expect(
+      summaryRejection({ text: "no headings", finishReason: "stop" }, options),
+    ).toBe("heading");
   });
 });
 
@@ -165,5 +193,29 @@ describe("createSummarizer", () => {
     await expect(
       summarizer.summarize({ previousSummary: null, turns: [] }),
     ).rejects.toThrow("aborted");
+  });
+
+  it("adds the retry instruction when asked", async () => {
+    const completeFn = vi.fn(
+      async (_input: { messages: Array<{ role: string; content: string }> }) => ({
+        text: VALID,
+        finishReason: "stop",
+      }),
+    );
+    const summarizer = createSummarizer({
+      systemPrompt: "Summarize.",
+      completeFn,
+      maxOutputTokens: 2_000,
+    });
+
+    await summarizer.summarize(
+      { previousSummary: null, turns: [] },
+      { retryLength: true },
+    );
+
+    const input = completeFn.mock.calls[0]?.[0];
+    expect(input?.messages[1]?.content).toContain(
+      "The previous attempt was too long. Write at most 250 words.",
+    );
   });
 });
