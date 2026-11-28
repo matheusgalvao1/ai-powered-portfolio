@@ -23,6 +23,8 @@ import {
   contactConfig,
   modelConfig,
   serverConfig,
+  contextConfig,
+  validateContextConfig,
 } from "@portfolio/config";
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -108,9 +110,20 @@ app.post(
 
 async function startServer(): Promise<void> {
   try {
+    validateContextConfig(contextConfig);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+    return;
+  }
+
+  try {
     // Fail startup rather than reporting healthy while the selected store is
     // unavailable or its Postgres migrations have not been applied.
     await store.usageTokensSince(null, new Date(0).toISOString());
+    // Also touch the compaction columns: migration 003 must be applied before
+    // this build serves traffic, even when no session exists yet.
+    await store.loadModelContext("00000000-0000-4000-8000-000000000000");
   } catch (error) {
     console.error("Could not connect to the configured session store:", error);
     await store.close();

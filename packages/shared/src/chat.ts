@@ -4,14 +4,10 @@ import { z } from "zod";
 // corresponding server behavior actually exists — no speculative events.
 
 // Message caps. MAX_MESSAGE_CHARS is a hard request limit (the client just
-// typed it, so rejecting is fine). The history caps apply to what the SERVER
-// stores/sends to the model: the conversation lives in the server-side SQLite
-// session store (the client only sends a sessionId), and the model sees the
-// most recent MAX_HISTORY_MESSAGES entries clamped to MAX_HISTORY_MESSAGE_CHARS
-// each — later softened by compaction.
+// typed it, so rejecting is fine). Conversation history lives in the
+// server-side session store; the model-facing window is bounded by token
+// budgets and compaction in apps/api, not by a row count.
 export const MAX_MESSAGE_CHARS = 8_000;
-export const MAX_HISTORY_MESSAGES = 24;
-export const MAX_HISTORY_MESSAGE_CHARS = 16_000;
 
 // sessionId is generated client-side and becomes the server-side session
 // key (SQLite primary key, formerly a filename) — constrained to UUIDs to

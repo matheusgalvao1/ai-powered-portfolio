@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { ChatAttachment, ChatStreamEvent } from "@portfolio/shared";
 import { ChatErrorCode } from "@portfolio/shared";
+import { contextConfig } from "@portfolio/config";
 import type { PortfolioAgent } from "../agent.js";
 import type { SessionStore } from "../sessionStore.js";
 import type { BudgetLedger } from "../budget.js";
 import type { UserAttachment } from "@portfolio/agent";
+import { buildWindow } from "../context/window.js";
 import { PdfAttachmentError, validatePdfAttachments } from "./pdfAttachments.js";
 
 export type ChatService = {
@@ -17,7 +19,7 @@ export type ChatService = {
       signal?: AbortSignal;
     },
     emit: (event: ChatStreamEvent) => void,
-  ): Promise<void>;
+  ): Promise<{ turnStored: boolean }>;
 };
 
 function toUserAttachments(attachments: ChatAttachment[] | undefined): UserAttachment[] {
@@ -55,7 +57,7 @@ export function createChatService({
             code: ChatErrorCode.BUDGET_EXHAUSTED,
             message: BUDGET_EXHAUSTED_MESSAGE,
           });
-          return;
+          return { turnStored: false };
         }
 
         const hasPdf = attachments?.some(
@@ -67,7 +69,7 @@ export function createChatService({
             code: ChatErrorCode.VALIDATION_ERROR,
             message: "PDF attachments are not enabled for the configured model.",
           });
-          return;
+          return { turnStored: false };
         }
 
         try {
@@ -75,13 +77,25 @@ export function createChatService({
         } catch (error) {
           if (error instanceof PdfAttachmentError) {
             emit({ type: "error", code: error.code, message: error.message });
-            return;
+            return { turnStored: false };
           }
           throw error;
         }
 
         emit({ type: "start", requestId, sessionId });
-        const history = await store.loadRecentMessages(sessionId);
+        const context = await store.loadModelContext(sessionId);
+        const window = buildWindow(
+          context.rows,
+          context.summary,
+          contextConfig.historyHardCapTokens,
+        );
+        if (window.trimmedTurns > 0) {
+          console.warn(
+            `[chat] context_capped requestId=${requestId} ` +
+              `trimmedTurns=${window.trimmedTurns} rows=${window.messages.length} ` +
+              `historyTokens=${window.estimatedTokens}`,
+          );
+        }
 
         // Save the question before generating so even an abort/error turn
         // leaves the transcript (and the model's next-turn view) consistent.
@@ -96,10 +110,19 @@ export function createChatService({
 
         const result = await agent.run(
           message,
-          history,
+          window.messages,
           toUserAttachments(attachments),
           emit,
           signal,
+        );
+
+        // Metadata only: this is what the history budgets get tuned from.
+        console.log(
+          `[chat] context requestId=${requestId} ` +
+            `historyTokens=${window.estimatedTokens} summaryTokens=${window.summaryTokens} ` +
+            `rows=${window.messages.length} trimmedTurns=${window.trimmedTurns} ` +
+            `steps=${result.steps} inputTokens=${result.usage?.inputTokens ?? 0} ` +
+            `outputTokens=${result.usage?.outputTokens ?? 0}`,
         );
 
         // Tokens were billed whether the turn completed, hit the iteration
@@ -120,7 +143,7 @@ export function createChatService({
             code: ChatErrorCode.INTERNAL_ERROR,
             message: "I could not finish processing that question. Please try again.",
           });
-          return;
+          return { turnStored: true };
         }
 
         const assistantParts = result.assistantMessages.filter(
@@ -135,6 +158,7 @@ export function createChatService({
           await store.appendMessage(sessionId, "assistant", result.answer);
         }
         emit({ type: "complete" });
+        return { turnStored: true };
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") {
           // The client cancelled the turn (stop button or navigation). Keep
@@ -144,7 +168,7 @@ export function createChatService({
           if (userMessageStored) {
             await store.appendMessage(sessionId, "assistant", INTERRUPTED_MARKER);
           }
-          return;
+          return { turnStored: userMessageStored };
         }
         console.error(error);
         emit({
@@ -152,6 +176,7 @@ export function createChatService({
           code: ChatErrorCode.MODEL_ERROR,
           message: "Something went wrong. Please try again.",
         });
+        return { turnStored: userMessageStored };
       }
     },
   };
