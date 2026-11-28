@@ -57,6 +57,22 @@ export function welcomeMessage(): UiMessage {
   };
 }
 
+// A lightweight placeholder created when a message is sent, so the turn is
+// immediately "streaming" and the orb has somewhere to render while the
+// first model/tool event is still in flight. It is empty, hidden by the
+// presentation layer, and removed on completion.
+export function pendingAssistantMessage(turnId: string): UiMessage {
+  return {
+    id: `${turnId}:pending`,
+    turnId,
+    role: "assistant",
+    kind: "text",
+    text: "",
+    status: "pending",
+    final: false,
+  };
+}
+
 export function isWelcomeTurnId(turnId: string): boolean {
   return turnId === WELCOME_ID;
 }

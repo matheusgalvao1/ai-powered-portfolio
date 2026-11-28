@@ -8,6 +8,7 @@ import {
   failTurn,
   groupTurns,
   interruptTurn,
+  pendingAssistantMessage,
   trimIncompleteTurn,
   welcomeMessage,
   type UiMessage,
@@ -216,6 +217,39 @@ describe("trimIncompleteTurn", () => {
     const welcome = welcomeMessage();
     const next = trimIncompleteTurn([welcome]);
     expect(next).toEqual([welcome]);
+  });
+});
+
+describe("pendingAssistantMessage", () => {
+  it("keeps the turn streaming before the first event arrives", () => {
+    const messages = [
+      userMessage("t1"),
+      pendingAssistantMessage("t1"),
+    ];
+
+    expect(groupTurns(messages)[0]?.status).toBe("streaming");
+  });
+
+  it("is removed when the turn completes", () => {
+    const messages = [
+      userMessage("t1"),
+      pendingAssistantMessage("t1"),
+      textMessage("t1", "m1", "Answer.", "streaming", false),
+    ];
+
+    const next = completeTurn(messages, "t1");
+
+    expect(next.some((message) => message.id.endsWith(":pending"))).toBe(false);
+    expect(next.some((message) => message.text === "Answer.")).toBe(true);
+  });
+
+  it("drops the turn on restore if it never finished", () => {
+    const messages = [
+      userMessage("t1"),
+      pendingAssistantMessage("t1"),
+    ];
+
+    expect(trimIncompleteTurn(messages)).toEqual([]);
   });
 });
 
