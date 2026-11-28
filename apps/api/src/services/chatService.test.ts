@@ -116,12 +116,37 @@ describe("createChatService", () => {
       emit(harness.events),
     );
 
-    const history = harness.agentRun.mock.calls[0]?.[1] as Array<{ content: string }>;
-    expect(history).toEqual([
+    const sent = harness.agentRun.mock.calls[0]?.[1] as {
+      summary: string | null;
+      messages: Array<{ content: string }>;
+    };
+    expect(sent.summary).toBeNull();
+    expect(sent.messages).toEqual([
       { role: "user", content: "earlier question" },
       { role: "assistant", content: "earlier answer" },
     ]);
     expect(harness.agentRun.mock.calls[0]?.[0]).toBe("follow-up");
+  });
+
+  it("passes a stored summary to the agent", async () => {
+    const harness = makeService();
+    await harness.store.appendMessage(UUID, "user", "earlier question");
+    await harness.store.appendMessage(UUID, "assistant", "earlier answer");
+    await harness.store.saveSummary(UUID, {
+      summary: "Earlier summary.",
+      throughSeq: 2,
+      expectedThroughSeq: 0,
+    });
+
+    await harness.service.streamChat(
+      { message: "follow-up", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    const context = harness.agentRun.mock.calls[0]?.[1] as {
+      summary: string | null;
+    };
+    expect(context.summary).toBe("Earlier summary.");
   });
 
   it("emits BUDGET_EXHAUSTED, runs no agent, and persists nothing", async () => {
@@ -390,12 +415,11 @@ describe("createChatService", () => {
       emit(harness.events),
     );
 
-    const sent = harness.agentRun.mock.calls[0]?.[1] as Array<{
-      role: string;
-      content: string;
-    }>;
-    expect(sent.length).toBeLessThan(60);
-    expect(sent[0]?.role).toBe("user");
-    expect(sent.at(-1)?.role).toBe("assistant");
+    const context = harness.agentRun.mock.calls[0]?.[1] as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(context.messages.length).toBeLessThan(60);
+    expect(context.messages[0]?.role).toBe("user");
+    expect(context.messages.at(-1)?.role).toBe("assistant");
   });
 });

@@ -46,8 +46,10 @@ service.
 - Conversations and usage are stored indefinitely in production unless a
   retention job is added; avoid printing real conversation contents during
   diagnostics.
-- Rate-limit and concurrency maps are process-local. Do not add API machines
-  or regions without accounting for those limits being per-process.
+- Rate-limit, concurrency and compaction maps are process-local. Do not add API
+  machines or regions without accounting for those limits being per-process,
+  and give compaction a database lock (or accept last-writer-wins behind the
+  cursor compare-and-swap) before scaling out.
 
 ## Production deployment
 

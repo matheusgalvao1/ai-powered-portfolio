@@ -8,6 +8,7 @@ import {
   MAX_MESSAGE_CHARS,
 } from "@portfolio/shared";
 import type { ChatService } from "../services/chatService.js";
+import type { CompactionService } from "../services/compaction.js";
 
 // Validation failures name the field so clients (and abuse tests) can tell a
 // too-long message from a bloated history from a bad sessionId.
@@ -41,7 +42,13 @@ function validationError(result: { success: false; error: { issues: Array<{ path
   };
 }
 
-export function createChatHandler({ chatService }: { chatService: ChatService }) {
+export function createChatHandler({
+  chatService,
+  compaction,
+}: {
+  chatService: ChatService;
+  compaction: CompactionService;
+}) {
   return async function chatHandler(req: Request, res: Response): Promise<void> {
     const result = ChatRequestSchema.safeParse(req.body);
 
@@ -67,12 +74,14 @@ export function createChatHandler({ chatService }: { chatService: ChatService })
       res.write(formatSseEvent(event));
     };
 
-    await chatService.streamChat(
+    const clientKey = req.ip ?? "unknown";
+
+    const { turnStored } = await chatService.streamChat(
       {
         message,
         // The rate limiter and budget ledger key on this — the client IP as
         // resolved through the (optionally proxy-aware) Express settings.
-        clientKey: req.ip ?? "unknown",
+        clientKey,
         sessionId,
         attachments,
         signal: abortController.signal,
@@ -81,5 +90,11 @@ export function createChatHandler({ chatService }: { chatService: ChatService })
     );
 
     res.end();
+
+    // Only after the stream closes: the client re-enables the composer on
+    // close, so awaiting compaction before this would delay the visitor.
+    if (turnStored) {
+      void compaction.maybeCompact(sessionId, clientKey);
+    }
   };
 }

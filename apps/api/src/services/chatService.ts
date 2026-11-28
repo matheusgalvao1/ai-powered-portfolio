@@ -110,7 +110,7 @@ export function createChatService({
 
         const result = await agent.run(
           message,
-          window.messages,
+          { summary: context.summary, messages: window.messages },
           toUserAttachments(attachments),
           emit,
           signal,

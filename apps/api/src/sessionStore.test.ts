@@ -194,6 +194,60 @@ describe("createSessionStore", () => {
     expect(context.rows.at(-1)?.content).toBe("m401");
   });
 
+  it("loads the oldest rows for compaction and reports a backlog", async () => {
+    const { store } = makeStore();
+    for (let index = 1; index <= 500; index += 1) {
+      await store.appendMessage(
+        UUID,
+        index % 2 === 1 ? "user" : "assistant",
+        `m${index}`,
+      );
+    }
+
+    const context = await store.loadCompactionContext(UUID);
+    expect(context.truncated).toBe(true);
+    expect(context.rows).toHaveLength(400);
+    expect(context.rows[0]).toMatchObject({ seq: 1, role: "user" });
+    expect(context.rows.at(-1)?.seq).toBe(400);
+  });
+
+  it("loads every row for compaction when they fit", async () => {
+    const { store } = makeStore();
+    await store.appendMessage(UUID, "user", "q1");
+    await store.appendMessage(UUID, "assistant", "a1");
+
+    expect(await store.loadCompactionContext(UUID)).toMatchObject({
+      summary: null,
+      summaryThroughSeq: 0,
+      truncated: false,
+      rows: [
+        { seq: 1, role: "user", content: "q1" },
+        { seq: 2, role: "assistant", content: "a1" },
+      ],
+    });
+  });
+
+  it("starts compaction after the summary cursor", async () => {
+    const { store } = makeStore();
+    for (const [role, content] of [
+      ["user", "q1"],
+      ["assistant", "a1"],
+      ["user", "q2"],
+      ["assistant", "a2"],
+    ] as const) {
+      await store.appendMessage(UUID, role, content);
+    }
+    await store.saveSummary(UUID, {
+      summary: "s",
+      throughSeq: 2,
+      expectedThroughSeq: 0,
+    });
+
+    expect(
+      (await store.loadCompactionContext(UUID)).rows.map((row) => row.seq),
+    ).toEqual([3, 4]);
+  });
+
   it("adds the compaction columns to a database created before them", async () => {
     const directory = await mkdtemp(join(tmpdir(), "portfolio-store-"));
     const dbPath = join(directory, "sessions.db");

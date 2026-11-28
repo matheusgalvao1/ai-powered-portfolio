@@ -33,7 +33,7 @@ export type PortfolioAgent = {
   supportsPdfInput: boolean;
   run(
     message: string,
-    conversation: ConversationMessage[],
+    context: { summary: string | null; messages: ConversationMessage[] },
     attachments: UserAttachment[],
     emit: EmitFn,
     signal?: AbortSignal,
@@ -61,9 +61,9 @@ export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioA
 
   return {
     supportsPdfInput: options.supportsNativePdf,
-    run(message, conversation, attachments, emit, signal) {
+    run(message, context, attachments, emit, signal) {
       return runAgentLoop(
-        createInitialState(message, conversation, attachments),
+        createInitialState(message, context.messages, attachments, context.summary),
         {
           step,
           tools: registry,

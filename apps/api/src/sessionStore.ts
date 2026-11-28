@@ -27,6 +27,10 @@ export type SessionStore = {
   // budget and turn grouping live in src/context, so both adapters return the
   // same shape.
   loadModelContext(sessionId: string): Promise<ModelContext>;
+  // The same context but from the OLDEST rows after the cursor, for
+  // compaction. `truncated` means more rows exist beyond the bound, so a
+  // backlog is waiting to be summarized.
+  loadCompactionContext(sessionId: string): Promise<CompactionContext>;
   // Compare-and-swap: the summary was built from the state at
   // expectedThroughSeq, so a moved cursor discards it.
   saveSummary(
@@ -64,6 +68,11 @@ export type ModelContext = {
   summary: string | null;
   summaryThroughSeq: number;
   rows: ModelContextRow[];
+};
+
+export type CompactionContext = ModelContext & {
+  // True when more rows exist after the returned bound.
+  truncated: boolean;
 };
 
 // Safety bound on how many rows one load can return. It only matters when
@@ -208,6 +217,18 @@ export function createSessionStore({
   const saveSummaryStmt = db.prepare(
     "UPDATE sessions SET summary = ?, summary_through_seq = ? " +
       "WHERE id = ? AND summary_through_seq = ? AND ? > ?",
+  );
+  const compactionContextStmt = db.prepare(
+    "SELECT s.summary AS summary, s.summary_through_seq AS summary_through_seq, " +
+      "m.seq AS seq, m.role AS role, m.content AS content " +
+      "FROM sessions s " +
+      "LEFT JOIN messages m " +
+      "  ON m.session_id = s.id " +
+      " AND m.seq > s.summary_through_seq " +
+      " AND m.role IN ('user', 'assistant') " +
+      "WHERE s.id = ? " +
+      "ORDER BY m.seq ASC " +
+      "LIMIT ?",
   );
   const nextToolSeqStmt = db.prepare(
     "SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM tool_calls WHERE session_id = ?",
@@ -357,6 +378,51 @@ export function createSessionStore({
         summary: rows[0]?.summary ?? null,
         summaryThroughSeq: Number(rows[0]?.summary_through_seq ?? 0),
         rows: messages,
+      };
+    },
+
+    async loadCompactionContext(sessionId) {
+      assertSessionId(sessionId);
+      const rows = compactionContextStmt.all(
+        sessionId,
+        CONTEXT_ROW_LIMIT + 1,
+      ) as Array<{
+        summary: string | null;
+        summary_through_seq: number | null;
+        seq: number | null;
+        role: string | null;
+        content: string | null;
+      }>;
+      if (rows.length === 0) {
+        return {
+          summary: null,
+          summaryThroughSeq: 0,
+          rows: [],
+          truncated: false,
+        };
+      }
+
+      // Oldest first. One extra row tells us whether more are waiting.
+      const messages = rows
+        .filter(
+          (row) =>
+            row.seq !== null && row.role !== null && row.content !== null,
+        )
+        .map((row) => ({
+          seq: Number(row.seq),
+          role:
+            row.role === "assistant"
+              ? ("assistant" as const)
+              : ("user" as const),
+          content: row.content as string,
+        }));
+      const truncated = messages.length > CONTEXT_ROW_LIMIT;
+
+      return {
+        summary: rows[0]?.summary ?? null,
+        summaryThroughSeq: Number(rows[0]?.summary_through_seq ?? 0),
+        rows: truncated ? messages.slice(0, CONTEXT_ROW_LIMIT) : messages,
+        truncated,
       };
     },
 

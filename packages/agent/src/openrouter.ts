@@ -65,6 +65,43 @@ type PendingToolUse = {
   inputJson: string;
 };
 
+export type ModelEndpointOptions = {
+  apiKey: string;
+  provider?: ModelProvider | undefined;
+  baseUrl?: string | undefined;
+  siteUrl?: string | undefined;
+  siteName?: string | undefined;
+};
+
+// The endpoint and headers every OpenAI-compatible call shares. Kept in one
+// place so the streaming step and the non-streaming completion cannot drift.
+export function resolveModelEndpoint(options: ModelEndpointOptions): {
+  endpoint: string;
+  headers: Record<string, string>;
+  isOpenRouter: boolean;
+} {
+  if (!options.apiKey.trim()) {
+    throw new Error("The model API key is required");
+  }
+
+  const provider = options.provider ?? "openrouter";
+  const isOpenRouter = provider === "openrouter";
+  const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, "");
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${options.apiKey}`,
+    "Content-Type": "application/json",
+  };
+
+  if (isOpenRouter && options.siteUrl) {
+    headers["HTTP-Referer"] = options.siteUrl;
+  }
+  if (isOpenRouter && options.siteName) {
+    headers["X-OpenRouter-Title"] = options.siteName;
+  }
+
+  return { endpoint: `${baseUrl}/chat/completions`, headers, isOpenRouter };
+}
+
 function parseChunk(payload: string): OpenAICompatibleChunk | null {
   try {
     const value: unknown = JSON.parse(payload);
@@ -142,12 +179,7 @@ function containsPdfInput(messages: AgentMessage[]): boolean {
 export function createOpenAICompatibleStep(
   options: OpenAICompatibleOptions,
 ): StepFn {
-  const provider = options.provider ?? "openrouter";
-  const isOpenRouter = provider === "openrouter";
-
-  if (!options.apiKey.trim()) {
-    throw new Error("The model API key is required");
-  }
+  const { endpoint, headers, isOpenRouter } = resolveModelEndpoint(options);
 
   const tools = options.toolSpecs.map((spec) => ({
     type: "function" as const,
@@ -157,25 +189,11 @@ export function createOpenAICompatibleStep(
       parameters: spec.inputJsonSchema,
     },
   }));
-  const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, "");
-  const endpoint = `${baseUrl}/chat/completions`;
 
   return async ({ messages, signal, onToken, onThinking }) => {
     const hasPdfInput = containsPdfInput(messages);
     if (hasPdfInput && !options.supportsNativePdf) {
       throw new Error("The configured model does not support native PDF input.");
-    }
-
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${options.apiKey}`,
-      "Content-Type": "application/json",
-    };
-
-    if (isOpenRouter && options.siteUrl) {
-      headers["HTTP-Referer"] = options.siteUrl;
-    }
-    if (isOpenRouter && options.siteName) {
-      headers["X-OpenRouter-Title"] = options.siteName;
     }
 
     const response = await fetch(endpoint, {
