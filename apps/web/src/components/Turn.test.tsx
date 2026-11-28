@@ -123,7 +123,7 @@ describe("ActivityRow", () => {
     expect(completed).toContain('aria-label="Looking up contact info, completed"');
     expect(completed).toContain("message-activity-check");
     expect(withOrb).toContain("message-activity");
-    expect(withOrb).not.toContain("message-activity-tool");
+    expect(withOrb).toContain("message-activity-tool");
   });
 
   it("renders thinking as a label without a bullet", () => {

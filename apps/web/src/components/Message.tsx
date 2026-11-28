@@ -119,7 +119,6 @@ export function ActivityRow({
   isCompact: boolean;
 }) {
   const showOrb = hasOrb && !isCompact;
-  const showSmallIcon = !showOrb && activity === "tool";
 
   return (
     <div
@@ -136,7 +135,8 @@ export function ActivityRow({
             aria-label={label}
           />
         </span>
-      ) : showSmallIcon ? (
+      ) : null}
+      {activity === "tool" ? (
         active ? (
           <ToolIcon />
         ) : (
