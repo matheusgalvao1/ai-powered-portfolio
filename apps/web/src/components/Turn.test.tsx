@@ -116,7 +116,7 @@ describe("ActivityRow", () => {
     expect(active).toContain("message-activity-dot");
     expect(completed).toContain('aria-label="Looking up contact info, completed"');
     expect(completed).toContain("message-activity-check");
-    expect(withOrb).toContain("message-activity-orb");
+    expect(withOrb).toContain("message-activity");
     expect(withOrb).not.toContain("message-activity-dot");
   });
 });

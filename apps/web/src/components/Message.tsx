@@ -67,14 +67,14 @@ export function ActivityRow({
     <div
       className={`message-activity-row${active ? " active" : ""}${
         hasOrb ? " last" : ""
-      }`}
+      }${showOrb ? " with-orb" : ""}`}
       aria-label={`${label}, ${active ? "in progress" : "completed"}`}
     >
       {showOrb ? (
-        <span className="message-activity-orb" aria-hidden="true">
+        <span className="message-activity" aria-hidden="true">
           <ThinkingOrb
             state={active ? "solving" : "connecting"}
-            size={20}
+            size={64}
             aria-label={label}
           />
         </span>

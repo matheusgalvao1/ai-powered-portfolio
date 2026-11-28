@@ -636,13 +636,9 @@ body {
   color: var(--text-faint);
 }
 
-.message-activity-orb {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  flex-shrink: 0;
+.message-activity-row.with-orb {
+  position: relative;
+  min-height: 64px;
 }
 
 .message-activity-dot.active {
