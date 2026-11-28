@@ -88,24 +88,27 @@ describe("activity parts", () => {
   it("opens and closes a thinking part in order", () => {
     let messages: UiMessage[] = [userMessage("t1")];
     messages = applyThinking(messages, "t1", "started");
-    messages = applyThinking(messages, "t1", "stopped");
-
     expect(messages[1]).toMatchObject({
       kind: "thinking",
-      status: "done",
+      status: "streaming",
     });
+
+    messages = applyThinking(messages, "t1", "stopped");
+    expect(messages).toHaveLength(1);
   });
 
-  it("coalesces repeated thinking toggles into one row", () => {
+  it("coalesces repeated thinking toggles into one transient row", () => {
     let messages: UiMessage[] = [userMessage("t1")];
     for (let index = 0; index < 8; index += 1) {
       messages = applyThinking(messages, "t1", "started");
+      expect(messages.filter((message) => message.kind === "thinking")).toHaveLength(
+        1,
+      );
       messages = applyThinking(messages, "t1", "stopped");
+      expect(messages.filter((message) => message.kind === "thinking")).toHaveLength(
+        0,
+      );
     }
-
-    const thinking = messages.filter((message) => message.kind === "thinking");
-    expect(thinking).toHaveLength(1);
-    expect(thinking[0]?.status).toBe("done");
   });
 
   it("starts a new thinking row after a text part", () => {
@@ -116,7 +119,7 @@ describe("activity parts", () => {
     messages = applyThinking(messages, "t1", "started");
 
     expect(messages.filter((message) => message.kind === "thinking")).toHaveLength(
-      2,
+      1,
     );
   });
 

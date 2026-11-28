@@ -183,9 +183,9 @@ export function applyThinking(
   if (index === -1) {
     return messages;
   }
-  return messages.map((message, messageIndex) =>
-    messageIndex === index ? { ...message, status: "done" } : message,
-  );
+  // Thinking is transient: once the model stops reasoning, drop the row
+  // instead of leaving a completed "Thinking" line in the transcript.
+  return messages.filter((_, messageIndex) => messageIndex !== index);
 }
 
 export function applyTool(

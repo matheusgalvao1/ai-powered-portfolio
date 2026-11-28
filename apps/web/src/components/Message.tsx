@@ -68,18 +68,58 @@ export function AssistantMessage({
   );
 }
 
+function CheckIcon() {
+  return (
+    <svg
+      className="message-activity-check"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="m3.5 8.5 3 3 6-7"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ToolIcon() {
+  return (
+    <svg
+      className="message-activity-tool"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M10.6 2.4a3.1 3.1 0 0 0-3.9 3.9l-4.1 4.1a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l4.1-4.1a3.1 3.1 0 0 0 3.9-3.9l-2 2-1.6-1.6 2-2Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function ActivityRow({
+  activity,
   label,
   active,
   hasOrb,
   isCompact,
 }: {
+  activity: "thinking" | "tool";
   label: string;
   active: boolean;
   hasOrb: boolean;
   isCompact: boolean;
 }) {
   const showOrb = hasOrb && !isCompact;
+  const showSmallIcon = !showOrb && activity === "tool";
 
   return (
     <div
@@ -96,24 +136,13 @@ export function ActivityRow({
             aria-label={label}
           />
         </span>
-      ) : active ? (
-        <span className="message-activity-dot active" aria-hidden="true" />
-      ) : (
-        <svg
-          className="message-activity-check"
-          viewBox="0 0 16 16"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="m3.5 8.5 3 3 6-7"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      )}
+      ) : showSmallIcon ? (
+        active ? (
+          <ToolIcon />
+        ) : (
+          <CheckIcon />
+        )
+      ) : null}
       <span className="message-activity-label">{label}</span>
     </div>
   );

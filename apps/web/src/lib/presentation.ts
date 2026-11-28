@@ -54,10 +54,21 @@ function activityBlock(message: UiMessage): PresentedBlock {
     id: message.id,
     activity: message.kind === "thinking" ? "thinking" : "tool",
     label:
-      message.kind === "thinking" ? "Thinking" : toolLabel(message.toolName),
+      message.kind === "thinking"
+        ? "Thinking..."
+        : toolLabel(message.toolName),
     active:
       message.status === "pending" || message.status === "streaming",
   };
+}
+
+// Thinking is transient; completed thinking rows left in older transcripts
+// should not be rendered. Completed tools stay visible.
+function isVisibleActivity(message: UiMessage): boolean {
+  return (
+    message.kind === "tool" ||
+    (message.kind === "thinking" && message.status !== "done")
+  );
 }
 
 function terminalBlock(message: UiMessage): PresentedBlock | null {
@@ -80,7 +91,7 @@ function presentTimeline(turn: TurnGroup): PresentedBlock[] {
       if (item.text.trim().length > 0) {
         blocks.push(textBlock(item));
       }
-    } else {
+    } else if (isVisibleActivity(item)) {
       blocks.push(activityBlock(item));
     }
   }
@@ -101,9 +112,7 @@ function presentStatus(turn: TurnGroup): PresentedBlock[] {
   const lastTextIndex = turn.items.findLastIndex(
     (item) => item.kind === "text" && item.text.trim().length > 0,
   );
-  const lastActivityIndex = turn.items.findLastIndex(
-    (item) => item.kind === "thinking" || item.kind === "tool",
-  );
+  const lastActivityIndex = turn.items.findLastIndex(isVisibleActivity);
   const lastText = lastTextIndex >= 0 ? turn.items[lastTextIndex] : undefined;
   const lastActivity =
     lastActivityIndex >= 0 ? turn.items[lastActivityIndex] : undefined;

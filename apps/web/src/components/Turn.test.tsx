@@ -89,9 +89,10 @@ describe("Turn", () => {
 });
 
 describe("ActivityRow", () => {
-  it("announces active and completed states accessibly", () => {
+  it("shows a tool icon while a tool runs and a check when it completes", () => {
     const active = renderToStaticMarkup(
       <ActivityRow
+        activity="tool"
         label="Looking up contact info"
         active
         hasOrb={false}
@@ -100,6 +101,7 @@ describe("ActivityRow", () => {
     );
     const completed = renderToStaticMarkup(
       <ActivityRow
+        activity="tool"
         label="Looking up contact info"
         active={false}
         hasOrb={false}
@@ -108,6 +110,7 @@ describe("ActivityRow", () => {
     );
     const withOrb = renderToStaticMarkup(
       <ActivityRow
+        activity="tool"
         label="Looking up contact info"
         active
         hasOrb
@@ -116,11 +119,27 @@ describe("ActivityRow", () => {
     );
 
     expect(active).toContain('aria-label="Looking up contact info, in progress"');
-    expect(active).toContain("message-activity-dot");
+    expect(active).toContain("message-activity-tool");
     expect(completed).toContain('aria-label="Looking up contact info, completed"');
     expect(completed).toContain("message-activity-check");
     expect(withOrb).toContain("message-activity");
-    expect(withOrb).not.toContain("message-activity-dot");
+    expect(withOrb).not.toContain("message-activity-tool");
+  });
+
+  it("renders thinking as a label without a bullet", () => {
+    const html = renderToStaticMarkup(
+      <ActivityRow
+        activity="thinking"
+        label="Thinking..."
+        active
+        hasOrb={false}
+        isCompact={false}
+      />,
+    );
+
+    expect(html).toContain("Thinking...");
+    expect(html).not.toContain("message-activity-tool");
+    expect(html).not.toContain("message-activity-check");
   });
 });
 
