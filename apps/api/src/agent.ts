@@ -10,10 +10,13 @@ import {
 import {
   createAskUserTool,
   createGetContactInformationTool,
+  createRequestUrgentContactTool,
   createToolRegistry,
+  createUrgentContactState,
 } from "@portfolio/tools";
 import { contactConfig } from "@portfolio/config";
 import type { ConversationMessage } from "@portfolio/shared";
+import { createUrgentContactNotifier } from "./notifier.js";
 
 type PortfolioAgentOptions = {
   systemPrompt: string;
@@ -30,11 +33,19 @@ type PortfolioAgentOptions = {
   maxToolCalls: number;
 };
 
+export type PortfolioAgentContext = {
+  summary: string | null;
+  messages: ConversationMessage[];
+  // The urgent-contact tool is scoped to one conversation so it can enforce
+  // one note per session. It never reaches the model.
+  sessionId: string;
+};
+
 export type PortfolioAgent = {
   supportsPdfInput: boolean;
   run(
     message: string,
-    context: { summary: string | null; messages: ConversationMessage[] },
+    context: PortfolioAgentContext,
     attachments: UserAttachment[],
     emit: EmitFn,
     signal?: AbortSignal,
@@ -42,28 +53,52 @@ export type PortfolioAgent = {
 };
 
 export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioAgent {
-  const registry = createToolRegistry([
+  const baseTools = [
     createGetContactInformationTool(contactConfig),
     createAskUserTool(),
-  ]);
+  ];
 
-  const step = createOpenAICompatibleStep({
-    provider: options.provider,
-    apiKey: options.apiKey,
-    baseUrl: options.baseUrl,
-    modelId: options.modelId,
-    supportsNativePdf: options.supportsNativePdf,
-    systemPrompt: options.systemPrompt,
-    toolSpecs: registry.specs(),
-    siteUrl: options.siteUrl,
-    siteName: options.siteName,
-    maxOutputTokens: options.maxOutputTokens,
-    temperature: options.temperature,
-  });
+  // Undefined when the notification channel is unconfigured: the tool is then
+  // absent from the registry, so the model never learns it exists.
+  const notifier = createUrgentContactNotifier();
+  // Shared across requests so the cross-conversation cooldown holds; the
+  // per-conversation flag is applied when the tool is built below.
+  const urgentContactState = createUrgentContactState();
 
   return {
     supportsPdfInput: options.supportsNativePdf,
     run(message, context, attachments, emit, signal) {
+      // The urgent-contact tool is built per turn because it is scoped to one
+      // conversation. Its description and input schema stay channel-agnostic:
+      // the destination and credential live only inside the notifier, never in
+      // the model's tool list, context, or result.
+      const registry = createToolRegistry([
+        ...baseTools,
+        ...(notifier
+          ? [
+              createRequestUrgentContactTool({
+                notifier,
+                state: urgentContactState,
+                sessionId: context.sessionId,
+              }),
+            ]
+          : []),
+      ]);
+
+      const step = createOpenAICompatibleStep({
+        provider: options.provider,
+        apiKey: options.apiKey,
+        baseUrl: options.baseUrl,
+        modelId: options.modelId,
+        supportsNativePdf: options.supportsNativePdf,
+        systemPrompt: options.systemPrompt,
+        toolSpecs: registry.specs(),
+        siteUrl: options.siteUrl,
+        siteName: options.siteName,
+        maxOutputTokens: options.maxOutputTokens,
+        temperature: options.temperature,
+      });
+
       return runAgentLoop(
         createInitialState(message, context.messages, attachments, context.summary),
         {
