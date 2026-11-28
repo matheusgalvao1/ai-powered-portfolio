@@ -37,6 +37,22 @@ import {
 const UNAVAILABLE_MESSAGE =
   "The chatbot is temporarily unavailable. Please try again.";
 
+// Text is revealed from a buffer on animation frames, separate from the SSE
+// reader, so the network is never paced by the screen. Four milliseconds per
+// character keeps the previous typewriter feel without letting a hidden,
+// timer-throttled tab fall behind.
+const REVEAL_MS_PER_CHARACTER = 4;
+
+// A frame delayed by a stall reveals at most this much extra, so a slow frame
+// cannot dump a large burst on screen.
+const MAX_FRAME_CATCH_UP_MS = 100;
+
+// One queued stream operation. Text waits for its reveal budget; everything
+// else applies in arrival order, so the timeline never reorders.
+type PendingStreamOp =
+  | { kind: "text"; messageId?: string; value: string }
+  | { kind: "apply"; apply: (messages: UiMessage[]) => UiMessage[] };
+
 const WELCOME_MESSAGE =
   "Hi! I'm Matheus's portfolio assistant. Ask me about his experience, " +
   "skills, projects, or how to get in touch — I'll answer from his " +
@@ -54,6 +70,12 @@ export function useChat() {
   const [welcomeVersion, setWelcomeVersion] = useState(restored ? 1 : 0);
   const [isSending, setIsSending] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  // Covers the whole turn, including the reveal tail after the network ends,
+  // so conversations cannot be switched out from under pending text.
+  const busyRef = useRef(false);
+  // Stops a turn that is still being revealed: discards the buffered tail and
+  // leaves the same interrupted marker as stopping mid-stream.
+  const stopRenderRef = useRef<(() => void) | null>(null);
   const [activeMeta, setActiveMeta] = useState<{ id: string; title: string } | null>(
     () => (restored ? { id: restored.id, title: restored.title } : null),
   );
@@ -142,6 +164,10 @@ export function useChat() {
 
   const sendMessage = useCallback(
     async (raw: string, attachments: ChatAttachment[] = []) => {
+      if (busyRef.current) {
+        return;
+      }
+
       const text = raw.trim();
       if (!text) {
         return;
@@ -181,10 +207,151 @@ export function useChat() {
         pendingAssistantMessage(turnId),
       ]);
       setIsSending(true);
+      busyRef.current = true;
 
       let completed = false;
       let failed = false;
       let cancelled = false;
+      let ended = false;
+      let finalized = false;
+
+      // Text is buffered here and revealed on animation frames instead of in
+      // the SSE read loop. The reader drains at network speed (a hidden tab
+      // never falls behind), while the screen updates at a readable pace.
+      // Non-text events are queued too, which keeps the timeline order exact
+      // and lets a terminal event wait for the text before it.
+      const pending: PendingStreamOp[] = [];
+      let budget = 0;
+      let frame: number | null = null;
+      let lastFrameAt = 0;
+
+      function applyOp(op: PendingStreamOp) {
+        setMessages((prev) =>
+          op.kind === "text"
+            ? appendToken(prev, turnId, op.messageId, op.value)
+            : op.apply(prev),
+        );
+      }
+
+      function release() {
+        if (finalized) {
+          return;
+        }
+        finalized = true;
+        if (frame !== null) {
+          cancelAnimationFrame(frame);
+          frame = null;
+        }
+        document.removeEventListener("visibilitychange", handleVisibility);
+        stopRenderRef.current = null;
+        busyRef.current = false;
+        setIsSending(false);
+      }
+
+      // Returning to a hidden tab: apply everything received while away in one
+      // go, so the response is already complete instead of replaying.
+      function drain() {
+        while (pending.length > 0) {
+          applyOp(pending.shift()!);
+        }
+        budget = 0;
+        if (ended) {
+          release();
+        }
+      }
+
+      function handleVisibility() {
+        if (!document.hidden) {
+          drain();
+        }
+      }
+
+      function schedule() {
+        if (frame !== null || document.hidden) {
+          return;
+        }
+        lastFrameAt = performance.now();
+        frame = requestAnimationFrame(pump);
+      }
+
+      function pump(now: number) {
+        frame = null;
+        if (document.hidden) {
+          return;
+        }
+
+        const elapsed = Math.min(now - lastFrameAt, MAX_FRAME_CATCH_UP_MS);
+        lastFrameAt = now;
+        budget += elapsed / REVEAL_MS_PER_CHARACTER;
+
+        while (pending.length > 0) {
+          const head = pending[0]!;
+          if (head.kind === "apply") {
+            pending.shift();
+            applyOp(head);
+            continue;
+          }
+
+          const take = Math.min(Math.floor(budget), head.value.length);
+          if (take <= 0) {
+            break;
+          }
+
+          applyOp({
+            kind: "text",
+            messageId: head.messageId,
+            value: head.value.slice(0, take),
+          });
+          budget -= take;
+          head.value = head.value.slice(take);
+
+          if (head.value.length > 0) {
+            break;
+          }
+          pending.shift();
+        }
+
+        if (pending.length > 0) {
+          schedule();
+        } else if (ended) {
+          release();
+        }
+      }
+
+      function pushText(messageId: string | undefined, value: string) {
+        const tail = pending.at(-1);
+        if (tail && tail.kind === "text" && tail.messageId === messageId) {
+          tail.value += value;
+        } else {
+          pending.push({ kind: "text", messageId, value });
+        }
+        schedule();
+      }
+
+      function enqueue(op: PendingStreamOp) {
+        pending.push(op);
+        schedule();
+      }
+
+      function discard() {
+        pending.length = 0;
+        budget = 0;
+        if (frame !== null) {
+          cancelAnimationFrame(frame);
+          frame = null;
+        }
+        release();
+      }
+
+      stopRenderRef.current = () => {
+        if (finalized) {
+          return;
+        }
+        discard();
+        setMessages((prev) => interruptTurn(prev, turnId));
+      };
+      document.addEventListener("visibilitychange", handleVisibility);
+
       const abortController = new AbortController();
       abortControllerRef.current = abortController;
 
@@ -241,29 +408,40 @@ export function useChat() {
                 sessionIdRef.current = event.sessionId;
                 break;
               case "token":
-                // Apply the delta whole: the read loop must never wait on a
-                // render timer, or a hidden (timer-throttled) tab falls
-                // behind the server and replays the backlog on return.
-                setMessages((prev) =>
-                  appendToken(prev, turnId, event.messageId, event.value),
-                );
+                // Queue only: the reader must never wait on the screen.
+                pushText(event.messageId, event.value);
                 break;
               case "message_end":
-                setMessages((prev) => applyMessageEnd(prev, turnId, event));
+                enqueue({
+                  kind: "apply",
+                  apply: (prev) => applyMessageEnd(prev, turnId, event),
+                });
                 break;
               case "thinking":
-                setMessages((prev) => applyThinking(prev, turnId, event.status));
+                enqueue({
+                  kind: "apply",
+                  apply: (prev) => applyThinking(prev, turnId, event.status),
+                });
                 break;
               case "tool":
-                setMessages((prev) => applyTool(prev, turnId, event));
+                enqueue({
+                  kind: "apply",
+                  apply: (prev) => applyTool(prev, turnId, event),
+                });
                 break;
               case "complete":
-                setMessages((prev) => completeTurn(prev, turnId));
                 completed = true;
+                enqueue({
+                  kind: "apply",
+                  apply: (prev) => completeTurn(prev, turnId),
+                });
                 break;
               case "error":
-                setMessages((prev) => failTurn(prev, turnId, event.message));
                 failed = true;
+                enqueue({
+                  kind: "apply",
+                  apply: (prev) => failTurn(prev, turnId, event.message),
+                });
                 break;
             }
           }
@@ -273,25 +451,37 @@ export function useChat() {
           cancelled = true;
         } else {
           console.error(error);
-          setMessages((prev) => failTurn(prev, turnId, UNAVAILABLE_MESSAGE));
           failed = true;
+          enqueue({
+            kind: "apply",
+            apply: (prev) => failTurn(prev, turnId, UNAVAILABLE_MESSAGE),
+          });
         }
       } finally {
         abortControllerRef.current = null;
+        ended = true;
 
         if (cancelled) {
-          // The user stopped the turn: the partial answer is discarded and
-          // replaced by an "Interrupted" divider. The server records the
-          // question plus a stopped marker in the session transcript, so the
-          // model knows the turn was cut off on purpose.
-          setMessages((prev) => interruptTurn(prev, turnId));
+          if (!finalized) {
+            // The user stopped the turn: the partial answer is discarded and
+            // replaced by an "Interrupted" divider. The server records the
+            // question plus a stopped marker in the session transcript, so the
+            // model knows the turn was cut off on purpose.
+            discard();
+            setMessages((prev) => interruptTurn(prev, turnId));
+          }
         } else if (!completed && !failed) {
           // The stream ended without a terminal event (network drop, proxy
           // timeout). Do not leave a partial answer looking like a result.
-          setMessages((prev) => failTurn(prev, turnId, UNAVAILABLE_MESSAGE));
+          enqueue({
+            kind: "apply",
+            apply: (prev) => failTurn(prev, turnId, UNAVAILABLE_MESSAGE),
+          });
         }
 
-        setIsSending(false);
+        if (pending.length === 0) {
+          release();
+        }
       }
     },
     [],
@@ -299,9 +489,16 @@ export function useChat() {
 
   const stop = useCallback(() => {
     abortControllerRef.current?.abort();
+    // The network may already be finished while the answer is still being
+    // revealed; stopping then discards the buffered tail the same way.
+    stopRenderRef.current?.();
   }, []);
 
   const resetConversation = useCallback(() => {
+    if (busyRef.current) {
+      return;
+    }
+
     setMessages([welcomeMessage()]);
     setWelcomeVersion((version) => version + 1);
     activeMetaRef.current = null;
@@ -313,8 +510,8 @@ export function useChat() {
   }, []);
 
   const switchConversation = useCallback((id: string) => {
-    // Never switch away from a turn that is still streaming.
-    if (abortControllerRef.current) {
+    // Never switch away from a turn that is still streaming or revealing.
+    if (busyRef.current) {
       return;
     }
 
@@ -333,8 +530,8 @@ export function useChat() {
 
   const deleteConversation = useCallback(
     (id: string) => {
-      // Never delete under a turn that is still streaming.
-      if (abortControllerRef.current) {
+      // Never delete under a turn that is still streaming or revealing.
+      if (busyRef.current) {
         return;
       }
 
