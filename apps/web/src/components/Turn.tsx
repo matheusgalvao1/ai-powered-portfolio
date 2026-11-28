@@ -44,6 +44,7 @@ export function Turn({
                 label={block.label}
                 active={block.active}
                 hasOrb={blockHasOrb}
+                isCompact={isCompact}
               />
             );
           case "error":

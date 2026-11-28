@@ -92,6 +92,7 @@ describe("ActivityRow", () => {
         label="Looking up contact info"
         active
         hasOrb={false}
+        isCompact={false}
       />,
     );
     const completed = renderToStaticMarkup(
@@ -99,6 +100,15 @@ describe("ActivityRow", () => {
         label="Looking up contact info"
         active={false}
         hasOrb={false}
+        isCompact={false}
+      />,
+    );
+    const withOrb = renderToStaticMarkup(
+      <ActivityRow
+        label="Looking up contact info"
+        active
+        hasOrb
+        isCompact={false}
       />,
     );
 
@@ -106,5 +116,7 @@ describe("ActivityRow", () => {
     expect(active).toContain("message-activity-dot");
     expect(completed).toContain('aria-label="Looking up contact info, completed"');
     expect(completed).toContain("message-activity-check");
+    expect(withOrb).toContain("message-activity-orb");
+    expect(withOrb).not.toContain("message-activity-dot");
   });
 });

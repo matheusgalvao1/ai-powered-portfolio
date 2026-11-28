@@ -54,11 +54,15 @@ export function ActivityRow({
   label,
   active,
   hasOrb,
+  isCompact,
 }: {
   label: string;
   active: boolean;
   hasOrb: boolean;
+  isCompact: boolean;
 }) {
+  const showOrb = hasOrb && !isCompact;
+
   return (
     <div
       className={`message-activity-row${active ? " active" : ""}${
@@ -66,7 +70,15 @@ export function ActivityRow({
       }`}
       aria-label={`${label}, ${active ? "in progress" : "completed"}`}
     >
-      {active ? (
+      {showOrb ? (
+        <span className="message-activity-orb" aria-hidden="true">
+          <ThinkingOrb
+            state={active ? "solving" : "connecting"}
+            size={20}
+            aria-label={label}
+          />
+        </span>
+      ) : active ? (
         <span className="message-activity-dot active" aria-hidden="true" />
       ) : (
         <svg

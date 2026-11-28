@@ -636,6 +636,15 @@ body {
   color: var(--text-faint);
 }
 
+.message-activity-orb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
 .message-activity-dot.active {
   background: var(--text-muted);
   animation: activity-pulse 1.2s ease-in-out infinite;
