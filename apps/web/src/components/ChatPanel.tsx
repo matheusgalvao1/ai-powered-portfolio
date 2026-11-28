@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TouchEvent, WheelEvent } from "react";
 import type { ChatAttachment } from "@portfolio/shared";
 import { useChat } from "../hooks/useChat.js";
@@ -36,7 +36,7 @@ export function ChatPanel() {
   const lastTouchYRef = useRef<number | null>(null);
   const [fadeEdges, setFadeEdges] = useState({ top: false, bottom: false });
 
-  const updateFadeEdges = () => {
+  const updateFadeEdges = useCallback(() => {
     const el = messagesRef.current;
     if (!el) {
       return;
@@ -55,9 +55,9 @@ export function ChatPanel() {
         ? current
         : nextEdges,
     );
-  };
+  }, []);
 
-  const scrollToBottom = () => {
+  const scrollToBottom = useCallback(() => {
     const el = messagesRef.current;
     if (!el) {
       return;
@@ -67,7 +67,7 @@ export function ChatPanel() {
       expectedScrollTopRef.current = maxScrollTop;
       el.scrollTop = maxScrollTop;
     }
-  };
+  }, []);
 
   // useLayoutEffect: scroll before the browser paints, so fast token updates
   // never show content below the fold for a frame.
@@ -85,7 +85,29 @@ export function ChatPanel() {
       scrollToBottom();
     }
     updateFadeEdges();
-  }, [messages]);
+  }, [messages, scrollToBottom, updateFadeEdges]);
+
+  // A hidden tab still drains the stream (the read loop no longer waits on
+  // render timers), but the browser may skip layout while the response grows.
+  // Catch up once on return — only for a reader who was following the stream;
+  // someone who scrolled up keeps their position, exactly like the existing
+  // wheel/touch rules.
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      if (stickToBottomRef.current) {
+        scrollToBottom();
+      }
+      updateFadeEdges();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [scrollToBottom, updateFadeEdges]);
 
   // Input-level intent, checked ahead of any scroll event the browser may
   // coalesce: one upward wheel notch or downward touch drag stops following.
