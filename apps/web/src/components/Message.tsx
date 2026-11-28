@@ -5,24 +5,20 @@ import { MarkdownMessage } from "./MarkdownMessage.js";
 
 // One shape, different motion: the orb stays at the same size and position
 // while these states communicate what the assistant is doing.
-export function assistantOrbState(status: UiMessage["status"]): OrbState {
-  if (status === "pending") {
-    return "breathing";
-  }
-  if (status === "streaming") {
-    return "composing";
-  }
-  return "connecting";
-}
-
-export function activityOrbState(
-  activity: "thinking" | "tool",
-  active: boolean,
+export function assistantOrbState(
+  status: UiMessage["status"],
+  final: boolean,
 ): OrbState {
-  if (!active) {
+  if (status === "pending") {
+    return "solving";
+  }
+  // The client does not learn whether a text was the final answer until the
+  // model call ends, so streaming text is provisionally treated as the answer
+  // and keeps the calmer connecting motion.
+  if (status === "streaming" || final) {
     return "connecting";
   }
-  return activity === "thinking" ? "breathing" : "searching";
+  return "solving";
 }
 
 function ActivityIndicator({
@@ -46,11 +42,13 @@ function ActivityIndicator({
 export function AssistantMessage({
   text,
   status,
+  final,
   hasOrb,
   isCompact,
 }: {
   text: string;
   status: UiMessage["status"];
+  final: boolean;
   hasOrb: boolean;
   isCompact: boolean;
 }) {
@@ -58,7 +56,7 @@ export function AssistantMessage({
     <div className={`message assistant${hasOrb ? " last" : ""}`}>
       {hasOrb ? (
         <ActivityIndicator
-          state={assistantOrbState(status)}
+          state={assistantOrbState(status, final)}
           size={64}
           showOrb={!isCompact}
         />
@@ -71,13 +69,11 @@ export function AssistantMessage({
 }
 
 export function ActivityRow({
-  activity,
   label,
   active,
   hasOrb,
   isCompact,
 }: {
-  activity: "thinking" | "tool";
   label: string;
   active: boolean;
   hasOrb: boolean;
@@ -95,7 +91,7 @@ export function ActivityRow({
       {showOrb ? (
         <span className="message-activity" aria-hidden="true">
           <ThinkingOrb
-            state={activityOrbState(activity, active)}
+            state={active ? "solving" : "connecting"}
             size={64}
             aria-label={label}
           />

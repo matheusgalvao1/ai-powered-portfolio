@@ -4,7 +4,6 @@ import { groupTurns, type UiMessage } from "../lib/chatTurns.js";
 import { presentTurn } from "../lib/presentation.js";
 import {
   ActivityRow,
-  activityOrbState,
   assistantOrbState,
 } from "./Message.js";
 import { Turn } from "./Turn.js";
@@ -93,7 +92,6 @@ describe("ActivityRow", () => {
   it("announces active and completed states accessibly", () => {
     const active = renderToStaticMarkup(
       <ActivityRow
-        activity="tool"
         label="Looking up contact info"
         active
         hasOrb={false}
@@ -102,7 +100,6 @@ describe("ActivityRow", () => {
     );
     const completed = renderToStaticMarkup(
       <ActivityRow
-        activity="tool"
         label="Looking up contact info"
         active={false}
         hasOrb={false}
@@ -111,7 +108,6 @@ describe("ActivityRow", () => {
     );
     const withOrb = renderToStaticMarkup(
       <ActivityRow
-        activity="tool"
         label="Looking up contact info"
         active
         hasOrb
@@ -130,14 +126,10 @@ describe("ActivityRow", () => {
 
 describe("orb state mapping", () => {
   it("keeps one orb shape and changes motion by state", () => {
-    expect(assistantOrbState("pending")).toBe("breathing");
-    expect(assistantOrbState("streaming")).toBe("composing");
-    expect(assistantOrbState("done")).toBe("connecting");
-    expect(assistantOrbState("error")).toBe("connecting");
-
-    expect(activityOrbState("thinking", true)).toBe("breathing");
-    expect(activityOrbState("tool", true)).toBe("searching");
-    expect(activityOrbState("thinking", false)).toBe("connecting");
-    expect(activityOrbState("tool", false)).toBe("connecting");
+    expect(assistantOrbState("pending", false)).toBe("solving");
+    expect(assistantOrbState("streaming", false)).toBe("connecting");
+    expect(assistantOrbState("streaming", true)).toBe("connecting");
+    expect(assistantOrbState("done", true)).toBe("connecting");
+    expect(assistantOrbState("done", false)).toBe("solving");
   });
 });
