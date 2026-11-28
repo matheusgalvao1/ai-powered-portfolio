@@ -1,9 +1,17 @@
 import { z } from "zod";
-import type { RegisteredTool, ToolOutcome, ToolSpec } from "./types.js";
+import type {
+  RegisteredTool,
+  TerminalToolKind,
+  ToolOutcome,
+  ToolSpec,
+} from "./types.js";
 
 export type ToolRegistry = {
   specs(): ToolSpec[];
   execute(name: string, rawInput: unknown): Promise<ToolOutcome>;
+  // Undefined for ordinary data tools, which feed their result back to the
+  // model. Terminal tools end the turn instead.
+  terminalOf(name: string): TerminalToolKind | undefined;
 };
 
 export function createToolRegistry(tools: RegisteredTool[]): ToolRegistry {
@@ -43,6 +51,10 @@ export function createToolRegistry(tools: RegisteredTool[]): ToolRegistry {
         console.error(`Tool ${name} failed:`, error);
         return { ok: false, error: `The ${name} tool failed to execute. Answer without it if possible.` };
       }
+    },
+
+    terminalOf(name) {
+      return byName.get(name)?.terminal;
     },
   };
 }

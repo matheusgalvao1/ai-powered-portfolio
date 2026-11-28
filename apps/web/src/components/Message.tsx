@@ -22,7 +22,7 @@ export function assistantOrbState(
   return "solving";
 }
 
-function ActivityIndicator({
+export function ActivityIndicator({
   state,
   size,
   showOrb,

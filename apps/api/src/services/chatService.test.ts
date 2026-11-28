@@ -106,6 +106,28 @@ describe("createChatService", () => {
     ]);
   });
 
+  it("persists a clarifying question exactly once", async () => {
+    const state = completeState();
+    state.answer = "Which project?";
+    state.assistantMessages = [];
+    state.question = {
+      question: "Which project?",
+      options: ["Portfolio", "Tooling"],
+    };
+    const harness = makeService(state);
+
+    await harness.service.streamChat(
+      { message: "hi", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    expect((await harness.store.loadModelContext(UUID)).rows).toEqual([
+      { seq: 1, role: "user", content: "hi" },
+      { seq: 2, role: "assistant", content: "Which project?" },
+    ]);
+    expect(harness.events).toContainEqual({ type: "complete" });
+  });
+
   it("feeds prior stored history to the agent", async () => {
     const harness = makeService();
     await harness.store.appendMessage(UUID, "user", "earlier question");

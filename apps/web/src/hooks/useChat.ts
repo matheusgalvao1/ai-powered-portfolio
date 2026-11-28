@@ -7,16 +7,20 @@ import {
 } from "@portfolio/shared";
 import { API_BASE_URL, API_KEY } from "../lib/apiConfig.js";
 import {
+  answerPendingQuestions,
+  appendToken,
   applyMessageEnd,
+  applyQuestion,
   applyThinking,
   applyTool,
-  appendToken,
   completeTurn,
   failTurn,
   interruptTurn,
   pendingAssistantMessage,
+  selectQuestionOption,
   trimIncompleteTurn,
   welcomeMessage,
+  welcomeQuestionMessage,
   type UiMessage,
 } from "../lib/chatTurns.js";
 import {
@@ -107,17 +111,33 @@ export function useChat() {
       );
       const complete = revealed >= WELCOME_MESSAGE.length;
 
-      setMessages((prev) =>
-        prev.map((message) =>
-          message.id === "welcome"
-            ? {
-                ...message,
-                text: WELCOME_MESSAGE.slice(0, revealed),
-                status: complete ? "done" : "streaming",
-              }
-            : message,
-        ),
-      );
+      setMessages((prev) => {
+        const next: UiMessage[] = prev.map(
+          (message): UiMessage =>
+            message.id === "welcome"
+              ? {
+                  ...message,
+                  text: WELCOME_MESSAGE.slice(0, revealed),
+                  status: complete ? "done" : "streaming",
+                }
+              : message,
+        );
+
+        // Show the starter options only after the greeting has finished
+        // typing, and never once a conversation has actually started.
+        if (
+          complete &&
+          activeMetaRef.current === null &&
+          !next.some(
+            (message) =>
+              message.turnId === "welcome" && message.kind === "question",
+          )
+        ) {
+          next.push(welcomeQuestionMessage());
+        }
+
+        return next;
+      });
 
       if (!complete) {
         timer = setTimeout(reveal, TYPEWRITER_CHARACTER_DELAY_MS);
@@ -172,6 +192,10 @@ export function useChat() {
       if (!text) {
         return;
       }
+
+      // A typed reply answers an open question card just like a click, so the
+      // card stops accepting options as soon as the conversation moves on.
+      setMessages(answerPendingQuestions);
 
       // A conversation is born on its first user message; that message
       // becomes its title in the sidebar index and a fresh session id is
@@ -423,6 +447,12 @@ export function useChat() {
                   apply: (prev) => applyThinking(prev, turnId, event.status),
                 });
                 break;
+              case "question":
+                enqueue({
+                  kind: "apply",
+                  apply: (prev) => applyQuestion(prev, turnId, event),
+                });
+                break;
               case "tool":
                 enqueue({
                   kind: "apply",
@@ -487,6 +517,19 @@ export function useChat() {
     [],
   );
 
+  const answerQuestion = useCallback(
+    (messageId: string, option: string) => {
+      if (busyRef.current) {
+        return;
+      }
+      setMessages((prev) => selectQuestionOption(prev, messageId, option));
+      // The choice is a normal user turn: the server has the question in its
+      // history, so the model reads the reply in context.
+      void sendMessage(option);
+    },
+    [sendMessage],
+  );
+
   const stop = useCallback(() => {
     abortControllerRef.current?.abort();
     // The network may already be finished while the answer is still being
@@ -547,6 +590,7 @@ export function useChat() {
   return {
     messages,
     sendMessage,
+    answerQuestion,
     isSending,
     stop,
     resetConversation,

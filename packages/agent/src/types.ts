@@ -52,6 +52,13 @@ export type AssistantTextPart = {
   final: boolean;
 };
 
+// A clarifying question produced by a terminal tool. Options are short labels
+// the visitor can pick from; the choice comes back as the next user message.
+export type AgentQuestion = {
+  question: string;
+  options: string[];
+};
+
 // Unified state: one object carries steps, status, the message array, and
 // the final answer. The loop is a reducer over this — state in, state out —
 // which is what makes it unit-testable without mocking HTTP.
@@ -64,6 +71,10 @@ export type AgentState = {
   // chat service persists these separately; the final one is `answer`.
   assistantMessages: AssistantTextPart[];
   answer: string;
+  // Set when a terminal "question" tool ended the turn. The answer text is
+  // the question itself; the chat service persists it so the model remembers
+  // asking before the visitor's next message.
+  question?: AgentQuestion | undefined;
   // Set when the model hit the output-token cap (stopReason "max_tokens"),
   // so callers can tell a naturally-finished answer from a cut-off one.
   truncated: boolean;

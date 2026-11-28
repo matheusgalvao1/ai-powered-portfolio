@@ -10,11 +10,17 @@ export type ToolSpec = {
   inputJsonSchema: Record<string, unknown>;
 };
 
+// A terminal tool ends the turn on success instead of returning its result to
+// the model. "question" means the result is a clarifying question the client
+// renders as options; the visitor's choice arrives as their next message.
+export type TerminalToolKind = "question";
+
 export type RegisteredTool = {
   name: string;
   description: string;
   inputSchema: z.ZodType;
   execute: (input: unknown) => Promise<unknown> | unknown;
+  terminal?: TerminalToolKind;
 };
 
 // Tool failures are data returned to the model, never exceptions — the loop
