@@ -8,19 +8,18 @@ import type {
 } from "./types.js";
 
 const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
-// Native file processing is enabled only for the model whose OpenRouter route
-// is configured for PDF input; unknown model IDs fail closed.
-const NATIVE_PDF_MODEL_IDS = new Set(["~openai/gpt-luna-latest"]);
 
-export function supportsNativePdfInput(modelId: string): boolean {
-  return NATIVE_PDF_MODEL_IDS.has(modelId);
-}
+export type ModelProvider = "openrouter" | "openai-compatible";
 
-type OpenRouterOptions = {
+export type OpenAICompatibleOptions = {
   apiKey: string;
   modelId: string;
   systemPrompt: string;
   toolSpecs: ToolSpec[];
+  provider?: ModelProvider | undefined;
+  // Whether the configured model accepts OpenRouter's native file parts.
+  // Capability config lives with the model settings, not in a model-ID list.
+  supportsNativePdf?: boolean | undefined;
   maxOutputTokens?: number | undefined;
   temperature?: number | undefined;
   siteUrl?: string | undefined;
@@ -37,7 +36,7 @@ type OpenRouterToolCallDelta = {
   };
 };
 
-type OpenRouterChunk = {
+type OpenAICompatibleChunk = {
   error?: {
     message?: string;
   };
@@ -66,10 +65,12 @@ type PendingToolUse = {
   inputJson: string;
 };
 
-function parseChunk(payload: string): OpenRouterChunk | null {
+function parseChunk(payload: string): OpenAICompatibleChunk | null {
   try {
     const value: unknown = JSON.parse(payload);
-    return value && typeof value === "object" ? (value as OpenRouterChunk) : null;
+    return value && typeof value === "object"
+      ? (value as OpenAICompatibleChunk)
+      : null;
   } catch {
     return null;
   }
@@ -102,7 +103,9 @@ export function normalizeStopReason(reason: string | null | undefined): StopReas
   }
 }
 
-function hasReasoning(delta: NonNullable<OpenRouterChunk["choices"]>[number]["delta"]): boolean {
+function hasReasoning(
+  delta: NonNullable<OpenAICompatibleChunk["choices"]>[number]["delta"],
+): boolean {
   return (
     (typeof delta?.reasoning === "string" && delta.reasoning.length > 0) ||
     (Array.isArray(delta?.reasoning_details) && delta.reasoning_details.length > 0)
@@ -131,14 +134,19 @@ function containsPdfInput(messages: AgentMessage[]): boolean {
   );
 }
 
-// The real StepFn: one streaming OpenRouter Chat Completions call with the
-// native message array (history, this turn's request with any attachment
-// content parts, and accumulated tool calls/results). OpenRouter normalizes
-// tool calls across providers, so the rest of the agent loop stays
-// independent from provider-specific message formats.
-export function createOpenRouterStep(options: OpenRouterOptions): StepFn {
+// The real StepFn: one streaming OpenAI-compatible Chat Completions call with
+// the native message array (history, this turn's request with any attachment
+// content parts, and accumulated tool calls/results). OpenRouter is the
+// default provider and normalizes tool calls across upstream models; the same
+// adapter can point at any OpenAI-compatible endpoint.
+export function createOpenAICompatibleStep(
+  options: OpenAICompatibleOptions,
+): StepFn {
+  const provider = options.provider ?? "openrouter";
+  const isOpenRouter = provider === "openrouter";
+
   if (!options.apiKey.trim()) {
-    throw new Error("OPENROUTER_API_KEY is required");
+    throw new Error("The model API key is required");
   }
 
   const tools = options.toolSpecs.map((spec) => ({
@@ -154,8 +162,8 @@ export function createOpenRouterStep(options: OpenRouterOptions): StepFn {
 
   return async ({ messages, signal, onToken, onThinking }) => {
     const hasPdfInput = containsPdfInput(messages);
-    if (hasPdfInput && !supportsNativePdfInput(options.modelId)) {
-      throw new Error("The configured OpenRouter model does not support native PDF input.");
+    if (hasPdfInput && !options.supportsNativePdf) {
+      throw new Error("The configured model does not support native PDF input.");
     }
 
     const headers: Record<string, string> = {
@@ -163,10 +171,10 @@ export function createOpenRouterStep(options: OpenRouterOptions): StepFn {
       "Content-Type": "application/json",
     };
 
-    if (options.siteUrl) {
+    if (isOpenRouter && options.siteUrl) {
       headers["HTTP-Referer"] = options.siteUrl;
     }
-    if (options.siteName) {
+    if (isOpenRouter && options.siteName) {
       headers["X-OpenRouter-Title"] = options.siteName;
     }
 
@@ -182,7 +190,7 @@ export function createOpenRouterStep(options: OpenRouterOptions): StepFn {
         ],
         tools,
         tool_choice: "auto",
-        ...(hasPdfInput
+        ...(hasPdfInput && isOpenRouter
           ? { plugins: [{ id: "file-parser", pdf: { engine: "native" } }] }
           : {}),
         stream: true,
@@ -193,7 +201,7 @@ export function createOpenRouterStep(options: OpenRouterOptions): StepFn {
     });
 
     if (!response.ok) {
-      let message = `OpenRouter request failed with status ${response.status}`;
+      let message = `Model request failed with status ${response.status}`;
       try {
         const body = (await response.json()) as { error?: { message?: string } };
         if (body.error?.message) {
@@ -206,7 +214,7 @@ export function createOpenRouterStep(options: OpenRouterOptions): StepFn {
     }
 
     if (!response.body) {
-      throw new Error("OpenRouter returned an empty response body");
+      throw new Error("The model returned an empty response body");
     }
 
     const reader = response.body.getReader();
@@ -335,4 +343,12 @@ export function createOpenRouterStep(options: OpenRouterOptions): StepFn {
 
     return { text, toolUses, stopReason: stopReason ?? "unknown", usage };
   };
+}
+
+// Backwards-compatible OpenRouter entry point. New wiring should call
+// createOpenAICompatibleStep with explicit provider options.
+export function createOpenRouterStep(
+  options: Omit<OpenAICompatibleOptions, "provider">,
+): StepFn {
+  return createOpenAICompatibleStep({ ...options, provider: "openrouter" });
 }

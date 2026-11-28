@@ -12,7 +12,8 @@
     "dev": "concurrently -n api,web -c blue,green \"pnpm start:api\" \"pnpm start:web\"",
     "build": "pnpm --filter @portfolio/web build",
     "typecheck": "pnpm -r typecheck && tsc --noEmit -p scripts/tsconfig.json",
-    "sync:notion": "tsx --env-file-if-exists=.env scripts/sync-notion.ts"
+    "sync:notion": "tsx --env-file-if-exists=.env scripts/sync-notion.ts",
+    "check:model": "tsx --env-file-if-exists=.env scripts/check-model.ts"
   },
   "dependencies": {
     "@notionhq/client": "^2.2.15"

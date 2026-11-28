@@ -1,10 +1,10 @@
 import {
-  createOpenRouterStep,
   createInitialState,
+  createOpenAICompatibleStep,
   runAgentLoop,
-  supportsNativePdfInput,
   type AgentState,
   type EmitFn,
+  type ModelProvider,
   type UserAttachment,
 } from "@portfolio/agent";
 import {
@@ -16,8 +16,11 @@ import type { ConversationMessage } from "@portfolio/shared";
 
 type PortfolioAgentOptions = {
   systemPrompt: string;
+  provider: ModelProvider;
   apiKey: string;
+  baseUrl?: string | undefined;
   modelId: string;
+  supportsNativePdf: boolean;
   siteUrl?: string;
   siteName?: string;
   maxOutputTokens?: number;
@@ -42,9 +45,12 @@ export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioA
     createGetContactInformationTool(contactConfig),
   ]);
 
-  const step = createOpenRouterStep({
+  const step = createOpenAICompatibleStep({
+    provider: options.provider,
     apiKey: options.apiKey,
+    baseUrl: options.baseUrl,
     modelId: options.modelId,
+    supportsNativePdf: options.supportsNativePdf,
     systemPrompt: options.systemPrompt,
     toolSpecs: registry.specs(),
     siteUrl: options.siteUrl,
@@ -54,7 +60,7 @@ export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioA
   });
 
   return {
-    supportsPdfInput: supportsNativePdfInput(options.modelId),
+    supportsPdfInput: options.supportsNativePdf,
     run(message, conversation, attachments, emit, signal) {
       return runAgentLoop(
         createInitialState(message, conversation, attachments),
