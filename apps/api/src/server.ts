@@ -37,8 +37,11 @@ const systemPrompt = buildSystemPrompt({
 
 const agent = createPortfolioAgent({
   systemPrompt,
+  provider: modelConfig.provider,
   apiKey: modelConfig.apiKey,
+  baseUrl: modelConfig.baseUrl,
   modelId: modelConfig.modelId,
+  supportsNativePdf: modelConfig.supportsNativePdf,
   siteUrl: modelConfig.siteUrl,
   siteName: modelConfig.siteName,
   maxOutputTokens: modelConfig.maxOutputTokens,

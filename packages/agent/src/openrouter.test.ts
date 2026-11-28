@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ToolSpec } from "@portfolio/tools";
 import {
+  createOpenAICompatibleStep,
   createOpenRouterStep,
   normalizeStopReason,
-  supportsNativePdfInput,
 } from "./openrouter.js";
 
 const TOOL_SPEC: ToolSpec = {
@@ -197,6 +197,7 @@ describe("createOpenRouterStep", () => {
     const step = createOpenRouterStep({
       apiKey: "test-key",
       modelId: "~openai/gpt-luna-latest",
+      supportsNativePdf: true,
       systemPrompt: "Be helpful.",
       toolSpecs: [],
     });
@@ -268,9 +269,53 @@ describe("createOpenRouterStep", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("identifies the explicitly PDF-capable OpenRouter model", () => {
-    expect(supportsNativePdfInput("~openai/gpt-luna-latest")).toBe(true);
-    expect(supportsNativePdfInput("deepseek/deepseek-v4-flash-0731")).toBe(false);
+  it("omits OpenRouter-only headers and plugins for a generic provider", async () => {
+    let request: { headers?: Record<string, string>; body?: string } | undefined;
+    const fetchMock = vi.fn(
+      async (_input: unknown, init?: { headers?: Record<string, string>; body?: string }) => {
+        request = { headers: init?.headers, body: init?.body };
+        return responseFor(
+          chunk({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }) +
+            "data: [DONE]\n\n",
+        );
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const step = createOpenAICompatibleStep({
+      provider: "openai-compatible",
+      apiKey: "test-key",
+      baseUrl: "https://model.example/v1",
+      modelId: "example/model",
+      supportsNativePdf: true,
+      systemPrompt: "Be helpful.",
+      siteUrl: "https://portfolio.example",
+      siteName: "Portfolio",
+      toolSpecs: [],
+    });
+
+    await step({
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Summarize this PDF" },
+            {
+              type: "file",
+              file: { filename: "report.pdf", file_data: "data:application/pdf;base64,JVBERi0x" },
+            },
+          ],
+        },
+      ],
+      onToken: () => {},
+      onThinking: () => {},
+    });
+
+    const headers = request?.headers ?? {};
+    expect(headers["HTTP-Referer"]).toBeUndefined();
+    expect(headers["X-OpenRouter-Title"]).toBeUndefined();
+    const body = JSON.parse(request?.body ?? "{}") as { plugins?: unknown };
+    expect(body.plugins).toBeUndefined();
   });
 });
 

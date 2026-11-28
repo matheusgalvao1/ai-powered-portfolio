@@ -315,7 +315,7 @@ describe("createChatService", () => {
     expect(harness.events).toEqual([
       expect.objectContaining({
         type: "error",
-        message: expect.stringContaining("OPENROUTER_MODEL_ID=~openai/gpt-luna-latest"),
+        message: expect.stringContaining("PDF attachments are not enabled"),
       }),
     ]);
   });

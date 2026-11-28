@@ -65,8 +65,7 @@ export function createChatService({
           emit({
             type: "error",
             code: ChatErrorCode.VALIDATION_ERROR,
-            message:
-              "PDF attachments require OPENROUTER_MODEL_ID=~openai/gpt-luna-latest.",
+            message: "PDF attachments are not enabled for the configured model.",
           });
           return;
         }
