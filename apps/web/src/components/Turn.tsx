@@ -41,6 +41,7 @@ export function Turn({
             return (
               <ActivityRow
                 key={block.id}
+                activity={block.activity}
                 label={block.label}
                 active={block.active}
                 hasOrb={blockHasOrb}

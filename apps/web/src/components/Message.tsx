@@ -1,14 +1,36 @@
 import { ThinkingOrb } from "thinking-orbs";
-import type { OrbSize } from "thinking-orbs";
+import type { OrbSize, OrbState } from "thinking-orbs";
 import type { UiMessage } from "../lib/chatTurns.js";
 import { MarkdownMessage } from "./MarkdownMessage.js";
+
+// One shape, different motion: the orb stays at the same size and position
+// while these states communicate what the assistant is doing.
+export function assistantOrbState(status: UiMessage["status"]): OrbState {
+  if (status === "pending") {
+    return "breathing";
+  }
+  if (status === "streaming") {
+    return "composing";
+  }
+  return "connecting";
+}
+
+export function activityOrbState(
+  activity: "thinking" | "tool",
+  active: boolean,
+): OrbState {
+  if (!active) {
+    return "connecting";
+  }
+  return activity === "thinking" ? "breathing" : "searching";
+}
 
 function ActivityIndicator({
   state,
   size,
   showOrb,
 }: {
-  state: "connecting" | "solving";
+  state: OrbState;
   size: OrbSize;
   showOrb: boolean;
 }) {
@@ -32,13 +54,11 @@ export function AssistantMessage({
   hasOrb: boolean;
   isCompact: boolean;
 }) {
-  const busy = status === "pending" || status === "streaming";
-
   return (
     <div className={`message assistant${hasOrb ? " last" : ""}`}>
       {hasOrb ? (
         <ActivityIndicator
-          state={busy ? "solving" : "connecting"}
+          state={assistantOrbState(status)}
           size={64}
           showOrb={!isCompact}
         />
@@ -51,11 +71,13 @@ export function AssistantMessage({
 }
 
 export function ActivityRow({
+  activity,
   label,
   active,
   hasOrb,
   isCompact,
 }: {
+  activity: "thinking" | "tool";
   label: string;
   active: boolean;
   hasOrb: boolean;
@@ -73,7 +95,7 @@ export function ActivityRow({
       {showOrb ? (
         <span className="message-activity" aria-hidden="true">
           <ThinkingOrb
-            state={active ? "solving" : "connecting"}
+            state={activityOrbState(activity, active)}
             size={64}
             aria-label={label}
           />
