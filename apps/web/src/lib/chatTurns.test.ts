@@ -1,0 +1,252 @@
+import { describe, expect, it } from "vitest";
+import {
+  appendToken,
+  applyMessageEnd,
+  applyThinking,
+  applyTool,
+  completeTurn,
+  failTurn,
+  groupTurns,
+  interruptTurn,
+  trimIncompleteTurn,
+  welcomeMessage,
+  type UiMessage,
+} from "./chatTurns.js";
+
+function userMessage(turnId: string, text = "Question?"): UiMessage {
+  return {
+    id: `${turnId}-user`,
+    turnId,
+    role: "user",
+    kind: "user",
+    text,
+    status: "done",
+  };
+}
+
+function textMessage(
+  turnId: string,
+  id: string,
+  text: string,
+  status: UiMessage["status"] = "streaming",
+  final = false,
+): UiMessage {
+  return {
+    id,
+    turnId,
+    role: "assistant",
+    kind: "text",
+    text,
+    status,
+    final,
+  };
+}
+
+describe("appendToken", () => {
+  it("assigns deltas to the correct assistant message", () => {
+    let messages: UiMessage[] = [userMessage("t1")];
+    messages = appendToken(messages, "t1", "m1", "Let me ");
+    messages = appendToken(messages, "t1", "m1", "check.");
+    messages = appendToken(messages, "t1", "m2", "Done.");
+
+    expect(messages.map((message) => [message.id, message.text])).toEqual([
+      ["t1-user", "Question?"],
+      ["m1", "Let me check."],
+      ["m2", "Done."],
+    ]);
+  });
+
+  it("keeps the legacy merged behavior when the API omits ids", () => {
+    let messages: UiMessage[] = [];
+    messages = appendToken(messages, "t1", undefined, "Hello");
+    messages = appendToken(messages, "t1", undefined, " world");
+
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.text).toBe("Hello world");
+  });
+});
+
+describe("applyMessageEnd", () => {
+  it("closes only the matching message and records finality", () => {
+    const messages = [
+      textMessage("t1", "m1", "Narration."),
+      textMessage("t1", "m2", "Answer."),
+    ];
+
+    const next = applyMessageEnd(messages, "t1", {
+      type: "message_end",
+      messageId: "m2",
+      final: true,
+    });
+
+    expect(next[0]).toMatchObject({ status: "streaming", final: false });
+    expect(next[1]).toMatchObject({ status: "done", final: true });
+  });
+});
+
+describe("activity parts", () => {
+  it("opens and closes a thinking part in order", () => {
+    let messages: UiMessage[] = [userMessage("t1")];
+    messages = applyThinking(messages, "t1", "started");
+    messages = applyThinking(messages, "t1", "stopped");
+
+    expect(messages[1]).toMatchObject({
+      kind: "thinking",
+      status: "done",
+    });
+  });
+
+  it("matches tool completion by call id, not just name", () => {
+    let messages: UiMessage[] = [userMessage("t1")];
+    messages = applyTool(messages, "t1", {
+      type: "tool",
+      name: "get_contact_information",
+      status: "started",
+      toolCallId: "call_1",
+    });
+    messages = applyTool(messages, "t1", {
+      type: "tool",
+      name: "get_contact_information",
+      status: "started",
+      toolCallId: "call_2",
+    });
+    messages = applyTool(messages, "t1", {
+      type: "tool",
+      name: "get_contact_information",
+      status: "completed",
+      toolCallId: "call_1",
+    });
+
+    expect(messages.filter((message) => message.kind === "tool")).toMatchObject([
+      { toolCallId: "call_1", status: "done" },
+      { toolCallId: "call_2", status: "streaming" },
+    ]);
+  });
+});
+
+describe("turn termination", () => {
+  it("drops whitespace-only text on completion", () => {
+    const messages = [
+      userMessage("t1"),
+      textMessage("t1", "m1", "   "),
+      textMessage("t1", "m2", "Answer."),
+    ];
+
+    const next = completeTurn(messages, "t1");
+
+    expect(next.map((message) => message.text)).toEqual(["Question?", "Answer."]);
+    expect(next.every((message) => message.status === "done")).toBe(true);
+  });
+
+  it("drops partial parts and records an error", () => {
+    const messages = [
+      userMessage("t1"),
+      textMessage("t1", "m1", "Partial"),
+    ];
+
+    const next = failTurn(messages, "t1", "Something went wrong.");
+
+    expect(next.map((message) => message.kind)).toEqual(["user", "error"]);
+    expect(next[1]?.text).toBe("Something went wrong.");
+  });
+
+  it("drops partial parts and records an interruption", () => {
+    const messages = [
+      userMessage("t1"),
+      textMessage("t1", "m1", "Partial"),
+    ];
+
+    const next = interruptTurn(messages, "t1");
+
+    expect(next.map((message) => message.kind)).toEqual([
+      "user",
+      "interrupted",
+    ]);
+  });
+});
+
+describe("trimIncompleteTurn", () => {
+  it("drops a trailing streaming turn but keeps completed turns", () => {
+    const messages = [
+      userMessage("t1"),
+      textMessage("t1", "m1", "Done.", "done", true),
+      userMessage("t2"),
+      textMessage("t2", "m2", "Partial"),
+    ];
+
+    const next = trimIncompleteTurn(messages);
+
+    expect(next.map((message) => message.turnId)).toEqual(["t1", "t1"]);
+  });
+
+  it("drops a trailing user-only turn left by a dead connection", () => {
+    const next = trimIncompleteTurn([userMessage("t1"), userMessage("t2")]);
+
+    expect(next.map((message) => message.turnId)).toEqual(["t1"]);
+  });
+
+  it("keeps the welcome message", () => {
+    const welcome = welcomeMessage();
+    const next = trimIncompleteTurn([welcome]);
+    expect(next).toEqual([welcome]);
+  });
+});
+
+describe("groupTurns", () => {
+  it("groups parts by turn and preserves order", () => {
+    const messages = [
+      welcomeMessage(),
+      userMessage("t1"),
+      textMessage("t1", "m1", "Narration.", "done", false),
+      {
+        id: "tool-1",
+        turnId: "t1",
+        role: "assistant" as const,
+        kind: "tool" as const,
+        text: "",
+        status: "done" as const,
+        toolName: "get_contact_information",
+      },
+      textMessage("t1", "m2", "Answer.", "done", true),
+    ];
+
+    const turns = groupTurns(messages);
+
+    expect(turns.map((turn) => turn.id)).toEqual(["welcome", "t1"]);
+    expect(turns[1]?.user?.kind).toBe("user");
+    expect(turns[1]?.items.map((item) => item.kind)).toEqual([
+      "text",
+      "tool",
+      "text",
+    ]);
+    expect(turns[1]?.status).toBe("done");
+  });
+
+  it("marks error and interrupted turns", () => {
+    const errorTurn = groupTurns([
+      userMessage("t1"),
+      {
+        id: "e1",
+        turnId: "t1",
+        role: "error",
+        kind: "error",
+        text: "Nope",
+        status: "error",
+      },
+    ]);
+    expect(errorTurn[0]?.status).toBe("error");
+
+    const interruptedTurn = groupTurns([
+      userMessage("t2"),
+      {
+        id: "i1",
+        turnId: "t2",
+        role: "interrupted",
+        kind: "interrupted",
+        text: "",
+        status: "done",
+      },
+    ]);
+    expect(interruptedTurn[0]?.status).toBe("interrupted");
+  });
+});

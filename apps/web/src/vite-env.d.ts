@@ -3,6 +3,7 @@
 interface ImportMetaEnv {
   readonly VITE_API_BASE_URL?: string;
   readonly VITE_API_KEY?: string;
+  readonly VITE_TURN_PRESENTATION?: "timeline" | "status";
 }
 
 interface ImportMeta {

@@ -1,7 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatAttachment } from "@portfolio/shared";
-import { ChatRequestSchema, ChatStreamEventSchema, parseSseFrames } from "@portfolio/shared";
+import {
+  ChatRequestSchema,
+  ChatStreamEventSchema,
+  parseSseFrames,
+} from "@portfolio/shared";
 import { API_BASE_URL, API_KEY } from "../lib/apiConfig.js";
+import {
+  applyMessageEnd,
+  applyThinking,
+  applyTool,
+  appendToken,
+  completeTurn,
+  failTurn,
+  interruptTurn,
+  trimIncompleteTurn,
+  welcomeMessage,
+  type UiMessage,
+} from "../lib/chatTurns.js";
 import {
   clearActive,
   loadActive,
@@ -12,29 +28,6 @@ import {
   upsertIndex,
   type ConversationSummary,
 } from "../lib/conversationStore.js";
-
-// What the assistant is visibly doing while a turn is in flight — shown as
-// a label next to the thinking orb, never the underlying content (no
-// reasoning tokens, no tool arguments or results).
-export type UiActivity = { kind: "thinking" | "tool"; label: string } | null;
-
-// Attachments keep their dataUrl only for the live session so previews render;
-// persistence strips it to stay within the localStorage quota.
-export type UiMessageAttachment = {
-  id: string;
-  name: string;
-  mimeType: string;
-  dataUrl?: string;
-};
-
-export type UiMessage = {
-  id: string;
-  role: "user" | "assistant" | "error" | "interrupted";
-  text: string;
-  status: "pending" | "streaming" | "done" | "error";
-  activity?: UiActivity;
-  attachments?: UiMessageAttachment[];
-};
 
 const UNAVAILABLE_MESSAGE =
   "The chatbot is temporarily unavailable. Please try again.";
@@ -49,57 +42,14 @@ const WELCOME_MESSAGE =
   "skills, projects, or how to get in touch — I'll answer from his " +
   "knowledge base, not guesses.";
 
-const TOOL_LABELS: Record<string, string> = {
-  get_contact_information: "Looking up contact info",
-};
-
-function toolLabel(name: string): string {
-  return TOOL_LABELS[name] ?? `Using ${name}`;
-}
-
 function titleFromMessage(text: string): string {
   return text.length > 48 ? `${text.slice(0, 48).trimEnd()}…` : text;
-}
-
-// A turn is only durable once every message in it finished. If the page dies
-// mid-stream, the trailing turn is dropped here so what the user sees after a
-// reload matches exactly what the model will remember.
-function trimIncompleteTurn(messages: UiMessage[]): UiMessage[] {
-  let inFlightIndex = -1;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const message = messages[i];
-    if (message && (message.status === "pending" || message.status === "streaming")) {
-      inFlightIndex = i;
-      break;
-    }
-  }
-
-  if (inFlightIndex === -1) {
-    return messages;
-  }
-
-  for (let i = inFlightIndex; i >= 0; i -= 1) {
-    if (messages[i]?.role === "user") {
-      return messages.slice(0, i);
-    }
-  }
-
-  return [];
 }
 
 export function useChat() {
   const [restored] = useState(loadActive);
   const [messages, setMessages] = useState<UiMessage[]>(() =>
-    restored
-      ? restored.messages
-      : [
-          {
-            id: "welcome",
-            role: "assistant",
-            text: "",
-            status: "streaming",
-          },
-        ],
+    restored ? restored.messages : [welcomeMessage()],
   );
   const [welcomeVersion, setWelcomeVersion] = useState(restored ? 1 : 0);
   const [isSending, setIsSending] = useState(false);
@@ -113,12 +63,6 @@ export function useChat() {
   // keeps. It is generated here when a conversation is born and sent with
   // every message — the server owns the transcript and the model's context.
   const sessionIdRef = useRef<string | undefined>(restored?.sessionId);
-
-  const updateMessage = useCallback((id: string, patch: Partial<UiMessage>) => {
-    setMessages((prev) =>
-      prev.map((message) => (message.id === id ? { ...message, ...patch } : message)),
-    );
-  }, []);
 
   useEffect(() => {
     const welcomeIsAlreadyTyped = messages.some(
@@ -171,6 +115,7 @@ export function useChat() {
 
     try {
       saveActive({
+        version: 2,
         id: meta.id,
         title: meta.title,
         sessionId: sessionIdRef.current,
@@ -211,9 +156,12 @@ export function useChat() {
       }
       setConversations(upsertIndex(meta));
 
+      const turnId = crypto.randomUUID();
       const userMessage: UiMessage = {
         id: crypto.randomUUID(),
+        turnId,
         role: "user",
+        kind: "user",
         text,
         status: "done",
         attachments: attachments.map(({ id, name, mimeType, data }) => ({
@@ -223,18 +171,12 @@ export function useChat() {
           dataUrl: `data:${mimeType};base64,${data}`,
         })),
       };
-      const assistantId = crypto.randomUUID();
-      const assistantPlaceholder: UiMessage = {
-        id: assistantId,
-        role: "assistant",
-        text: "",
-        status: "pending",
-      };
 
-      setMessages((prev) => [...prev, userMessage, assistantPlaceholder]);
+      setMessages((prev) => [...prev, userMessage]);
       setIsSending(true);
 
-      let assistantText = "";
+      let completed = false;
+      let failed = false;
       let cancelled = false;
       const abortController = new AbortController();
       abortControllerRef.current = abortController;
@@ -293,41 +235,28 @@ export function useChat() {
                 break;
               case "token":
                 for (const character of event.value) {
-                  assistantText += character;
-                  updateMessage(assistantId, {
-                    text: assistantText,
-                    status: "streaming",
-                    activity: null,
-                  });
+                  setMessages((prev) =>
+                    appendToken(prev, turnId, event.messageId, character),
+                  );
                   await wait(STREAM_CHARACTER_DELAY_MS);
                 }
                 break;
+              case "message_end":
+                setMessages((prev) => applyMessageEnd(prev, turnId, event));
+                break;
               case "thinking":
-                updateMessage(assistantId, {
-                  activity:
-                    event.status === "started"
-                      ? { kind: "thinking", label: "Thinking" }
-                      : null,
-                });
+                setMessages((prev) => applyThinking(prev, turnId, event.status));
                 break;
               case "tool":
-                updateMessage(assistantId, {
-                  activity:
-                    event.status === "started"
-                      ? { kind: "tool", label: toolLabel(event.name) }
-                      : null,
-                });
+                setMessages((prev) => applyTool(prev, turnId, event));
                 break;
               case "complete":
-                updateMessage(assistantId, { status: "done", activity: null });
+                setMessages((prev) => completeTurn(prev, turnId));
+                completed = true;
                 break;
               case "error":
-                updateMessage(assistantId, {
-                  role: "error",
-                  status: "error",
-                  text: event.message,
-                  activity: null,
-                });
+                setMessages((prev) => failTurn(prev, turnId, event.message));
+                failed = true;
                 break;
             }
           }
@@ -337,12 +266,8 @@ export function useChat() {
           cancelled = true;
         } else {
           console.error(error);
-          updateMessage(assistantId, {
-            role: "error",
-            status: "error",
-            text: UNAVAILABLE_MESSAGE,
-            activity: null,
-          });
+          setMessages((prev) => failTurn(prev, turnId, UNAVAILABLE_MESSAGE));
+          failed = true;
         }
       } finally {
         abortControllerRef.current = null;
@@ -352,18 +277,17 @@ export function useChat() {
           // replaced by an "Interrupted" divider. The server records the
           // question plus a stopped marker in the session transcript, so the
           // model knows the turn was cut off on purpose.
-          updateMessage(assistantId, {
-            role: "interrupted",
-            text: "",
-            status: "done",
-            activity: null,
-          });
+          setMessages((prev) => interruptTurn(prev, turnId));
+        } else if (!completed && !failed) {
+          // The stream ended without a terminal event (network drop, proxy
+          // timeout). Do not leave a partial answer looking like a result.
+          setMessages((prev) => failTurn(prev, turnId, UNAVAILABLE_MESSAGE));
         }
 
         setIsSending(false);
       }
     },
-    [updateMessage],
+    [],
   );
 
   const stop = useCallback(() => {
@@ -371,14 +295,7 @@ export function useChat() {
   }, []);
 
   const resetConversation = useCallback(() => {
-    setMessages([
-      {
-        id: "welcome",
-        role: "assistant",
-        text: "",
-        status: "streaming",
-      },
-    ]);
+    setMessages([welcomeMessage()]);
     setWelcomeVersion((version) => version + 1);
     activeMetaRef.current = null;
     setActiveMeta(null);
@@ -403,7 +320,8 @@ export function useChat() {
     activeMetaRef.current = meta;
     setActiveMeta(meta);
     sessionIdRef.current = stored.sessionId;
-    setMessages(stored.messages.map((message) => ({ ...message, activity: null })));
+    setMessages(trimIncompleteTurn(stored.messages));
+    setWelcomeVersion((version) => version + 1);
   }, []);
 
   const deleteConversation = useCallback(
