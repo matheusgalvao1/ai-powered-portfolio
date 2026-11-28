@@ -1,15 +1,14 @@
 import { Pool } from "pg";
-import {
-  MAX_HISTORY_MESSAGE_CHARS,
-  MAX_HISTORY_MESSAGES,
-  UUID_PATTERN,
-} from "@portfolio/shared";
+import { UUID_PATTERN } from "@portfolio/shared";
 import type {
   ConversationSummary,
   DashboardOverview,
   SessionStore,
   StoredConversation,
 } from "./sessionStore.js";
+
+// Matches the SQLite adapter's safety bound.
+const CONTEXT_ROW_LIMIT = 400;
 
 type QueryRow = {
   id?: string;
@@ -19,6 +18,8 @@ type QueryRow = {
   content?: string;
   created_at?: string;
   updated_at?: string;
+  summary?: string | null;
+  summary_through_seq?: string | number;
   message_count?: string | number;
   title?: string | null;
   latest_message?: string | null;
@@ -123,16 +124,134 @@ export function createPostgresSessionStore({
       );
     },
 
-    async loadRecentMessages(sessionId) {
+    async loadModelContext(sessionId) {
       assertSessionId(sessionId);
+      // One statement on purpose: two reads can interleave with a compaction
+      // commit and pair a new cursor with an old summary (losing turns) or the
+      // reverse (duplicating them).
       const { rows } = await pool.query<QueryRow>(
-        "SELECT role, content FROM messages WHERE session_id = $1 ORDER BY seq DESC LIMIT $2",
-        [sessionId, MAX_HISTORY_MESSAGES],
+        `SELECT s.summary AS summary,
+                s.summary_through_seq AS summary_through_seq,
+                m.seq AS seq,
+                m.role AS role,
+                m.content AS content
+         FROM sessions s
+         LEFT JOIN LATERAL (
+           SELECT seq, role, content
+           FROM messages
+           WHERE session_id = s.id
+             AND seq > s.summary_through_seq
+             AND role IN ('user', 'assistant')
+           ORDER BY seq DESC
+           LIMIT $2
+         ) m ON true
+         WHERE s.id = $1
+         ORDER BY m.seq ASC`,
+        [sessionId, CONTEXT_ROW_LIMIT + 1],
       );
-      return rows.reverse().map((row) => ({
-        role: row.role === "assistant" ? ("assistant" as const) : ("user" as const),
-        content: row.content!.slice(0, MAX_HISTORY_MESSAGE_CHARS),
-      }));
+      if (rows.length === 0) {
+        return { summary: null, summaryThroughSeq: 0, rows: [] };
+      }
+
+      const messageRows = rows.filter(
+        (row) =>
+          row.seq !== null && row.seq !== undefined && row.content !== null,
+      );
+      // The subquery returns the newest rows; if the safety bound cut the
+      // history, keep the newest limit and drop a partial leading turn.
+      const bounded =
+        messageRows.length > CONTEXT_ROW_LIMIT
+          ? messageRows.slice(messageRows.length - CONTEXT_ROW_LIMIT)
+          : messageRows;
+      let start = 0;
+      if (messageRows.length > CONTEXT_ROW_LIMIT) {
+        while (bounded[start]?.role === "assistant") {
+          start += 1;
+        }
+      }
+
+      return {
+        summary: rows[0]?.summary ?? null,
+        summaryThroughSeq: numberValue(rows[0]?.summary_through_seq),
+        rows: bounded.slice(start).map((row) => ({
+          seq: numberValue(row.seq),
+          role:
+            row.role === "assistant"
+              ? ("assistant" as const)
+              : ("user" as const),
+          content: row.content!,
+        })),
+      };
+    },
+
+    async loadCompactionContext(sessionId) {
+      assertSessionId(sessionId);
+      // One statement, like the request path: the summary, cursor and rows
+      // must come from the same moment. Oldest rows first, one extra to
+      // detect a backlog.
+      const { rows } = await pool.query<QueryRow>(
+        `SELECT s.summary AS summary,
+                s.summary_through_seq AS summary_through_seq,
+                m.seq AS seq,
+                m.role AS role,
+                m.content AS content
+         FROM sessions s
+         LEFT JOIN LATERAL (
+           SELECT seq, role, content
+           FROM messages
+           WHERE session_id = s.id
+             AND seq > s.summary_through_seq
+             AND role IN ('user', 'assistant')
+           ORDER BY seq ASC
+           LIMIT $2
+         ) m ON true
+         WHERE s.id = $1
+         ORDER BY m.seq ASC`,
+        [sessionId, CONTEXT_ROW_LIMIT + 1],
+      );
+      if (rows.length === 0) {
+        return {
+          summary: null,
+          summaryThroughSeq: 0,
+          rows: [],
+          truncated: false,
+        };
+      }
+
+      const messages = rows
+        .filter(
+          (row) =>
+            row.seq !== null && row.seq !== undefined && row.content !== null,
+        )
+        .map((row) => ({
+          seq: numberValue(row.seq),
+          role:
+            row.role === "assistant"
+              ? ("assistant" as const)
+              : ("user" as const),
+          content: row.content!,
+        }));
+      const truncated = messages.length > CONTEXT_ROW_LIMIT;
+
+      return {
+        summary: rows[0]?.summary ?? null,
+        summaryThroughSeq: numberValue(rows[0]?.summary_through_seq),
+        rows: truncated ? messages.slice(0, CONTEXT_ROW_LIMIT) : messages,
+        truncated,
+      };
+    },
+
+    async saveSummary(sessionId, input) {
+      assertSessionId(sessionId);
+      // Compare-and-swap on the cursor. updated_at is intentionally untouched:
+      // the dashboard reads it as conversation activity.
+      const result = await pool.query(
+        `UPDATE sessions
+         SET summary = $1, summary_through_seq = $2
+         WHERE id = $3 AND summary_through_seq = $4 AND $2 > $4`,
+        [input.summary, input.throughSeq, sessionId, input.expectedThroughSeq],
+      );
+      return result.rowCount === 1;
     },
 
     async dashboardOverview(range) {

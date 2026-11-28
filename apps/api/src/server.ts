@@ -2,12 +2,15 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { complete } from "@portfolio/agent";
 import { createPortfolioAgent } from "./agent.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { createSessionStore } from "./sessionStore.js";
 import { createPostgresSessionStore } from "./postgresStore.js";
 import { createSqlBudgetLedger } from "./budget.js";
 import { createChatService } from "./services/chatService.js";
+import { createCompactionService } from "./services/compaction.js";
+import { createSummarizer } from "./services/summarizer.js";
 import { healthHandler } from "./handlers/health.js";
 import { createChatHandler } from "./handlers/chat.js";
 import { createContactHandler } from "./handlers/contact.js";
@@ -23,6 +26,8 @@ import {
   contactConfig,
   modelConfig,
   serverConfig,
+  contextConfig,
+  validateContextConfig,
 } from "@portfolio/config";
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -34,6 +39,10 @@ const systemPrompt = buildSystemPrompt({
   systemPromptPath: join(apiDir, "prompts/system.md"),
   knowledgeBase,
 });
+const summarizerPrompt = readFileSync(
+  join(apiDir, "prompts/summarizer.md"),
+  "utf8",
+);
 
 const agent = createPortfolioAgent({
   systemPrompt,
@@ -70,6 +79,26 @@ const ledger = createSqlBudgetLedger({
   perIpDailyTokens: budgetConfig.perIpDailyTokens,
 });
 const chatService = createChatService({ agent, store, ledger });
+const summarizer = createSummarizer({
+  systemPrompt: summarizerPrompt,
+  maxOutputTokens: contextConfig.summaryMaxOutputTokens,
+  completeFn: (input) =>
+    complete({
+      provider: modelConfig.provider,
+      apiKey: modelConfig.apiKey,
+      baseUrl: modelConfig.baseUrl,
+      modelId: contextConfig.summarizerModelId,
+      siteUrl: modelConfig.siteUrl,
+      siteName: modelConfig.siteName,
+      ...input,
+    }),
+});
+const compaction = createCompactionService({
+  store,
+  summarizer,
+  ledger,
+  config: contextConfig,
+});
 const rateLimitMiddleware = createRateLimitMiddleware();
 const concurrencyMiddleware = createConcurrencyMiddleware();
 
@@ -103,14 +132,25 @@ app.post(
   // Admit the request before allocating/parsing the inline base64 body.
   // Four 3 MiB files expand to roughly 16 MiB of JSON.
   chatBodyParser,
-  createChatHandler({ chatService }),
+  createChatHandler({ chatService, compaction }),
 );
 
 async function startServer(): Promise<void> {
   try {
+    validateContextConfig(contextConfig);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+    return;
+  }
+
+  try {
     // Fail startup rather than reporting healthy while the selected store is
     // unavailable or its Postgres migrations have not been applied.
     await store.usageTokensSince(null, new Date(0).toISOString());
+    // Also touch the compaction columns: migration 003 must be applied before
+    // this build serves traffic, even when no session exists yet.
+    await store.loadModelContext("00000000-0000-4000-8000-000000000000");
   } catch (error) {
     console.error("Could not connect to the configured session store:", error);
     await store.close();

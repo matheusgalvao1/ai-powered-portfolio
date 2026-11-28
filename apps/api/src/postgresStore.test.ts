@@ -31,9 +31,9 @@ describe.skipIf(!DATABASE_URL)("Postgres SessionStore integration", () => {
       await store.appendMessage(SESSION_ID, "assistant", "An AI-powered portfolio.");
       await store.appendMessage(OTHER_SESSION_ID, "user", "Second visitor");
 
-      expect(await store.loadRecentMessages(SESSION_ID)).toEqual([
-        { role: "user", content: "What did you build?" },
-        { role: "assistant", content: "An AI-powered portfolio." },
+      expect((await store.loadModelContext(SESSION_ID)).rows).toEqual([
+        { seq: 1, role: "user", content: "What did you build?" },
+        { seq: 2, role: "assistant", content: "An AI-powered portfolio." },
       ]);
       expect(await store.dashboardOverview("all")).toMatchObject({
         totalConversations: 2,
@@ -79,4 +79,135 @@ describe.skipIf(!DATABASE_URL)("Postgres SessionStore integration", () => {
       await store.close();
     }
   });
+
+  it("loads the oldest rows for compaction and reports a backlog", async () => {
+    const store = createPostgresSessionStore({ connectionString: DATABASE_URL! });
+    try {
+      for (let index = 1; index <= 401; index += 1) {
+        await store.appendMessage(
+          SESSION_ID,
+          index % 2 === 1 ? "user" : "assistant",
+          `m${index}`,
+        );
+      }
+
+      const context = await store.loadCompactionContext(SESSION_ID);
+      expect(context.truncated).toBe(true);
+      expect(context.rows).toHaveLength(400);
+      expect(context.rows[0]).toMatchObject({ seq: 1, role: "user" });
+      expect(context.rows.at(-1)?.seq).toBe(400);
+    } finally {
+      await store.close();
+    }
+  }, 30_000);
+
+  it("returns the summary, the cursor and only the rows after it", async () => {
+    const store = createPostgresSessionStore({ connectionString: DATABASE_URL! });
+    try {
+      await store.appendMessage(SESSION_ID, "user", "q1");
+      await store.appendMessage(SESSION_ID, "assistant", "a1");
+      await store.appendMessage(SESSION_ID, "user", "q2");
+      await store.appendMessage(SESSION_ID, "assistant", "a2");
+
+      expect(
+        await store.saveSummary(SESSION_ID, {
+          summary: "Earlier: q1 and a1",
+          throughSeq: 2,
+          expectedThroughSeq: 0,
+        }),
+      ).toBe(true);
+
+      expect(await store.loadModelContext(SESSION_ID)).toEqual({
+        summary: "Earlier: q1 and a1",
+        summaryThroughSeq: 2,
+        rows: [
+          { seq: 3, role: "user", content: "q2" },
+          { seq: 4, role: "assistant", content: "a2" },
+        ],
+      });
+      expect(
+        (await store.loadCompactionContext(SESSION_ID)).rows.map((row) => row.seq),
+      ).toEqual([3, 4]);
+
+      // A stale writer must not move the cursor or replace the summary.
+      expect(
+        await store.saveSummary(SESSION_ID, {
+          summary: "stale",
+          throughSeq: 2,
+          expectedThroughSeq: 0,
+        }),
+      ).toBe(false);
+      expect((await store.loadModelContext(SESSION_ID)).summary).toBe(
+        "Earlier: q1 and a1",
+      );
+    } finally {
+      await store.close();
+    }
+  }, 30_000);
+
+  it("returns a summary with no later rows and an empty unknown context", async () => {
+    const store = createPostgresSessionStore({ connectionString: DATABASE_URL! });
+    try {
+      await store.appendMessage(SESSION_ID, "user", "q1");
+      await store.appendMessage(SESSION_ID, "assistant", "a1");
+      await store.saveSummary(SESSION_ID, {
+        summary: "all of it",
+        throughSeq: 2,
+        expectedThroughSeq: 0,
+      });
+
+      expect(await store.loadModelContext(SESSION_ID)).toEqual({
+        summary: "all of it",
+        summaryThroughSeq: 2,
+        rows: [],
+      });
+      expect(await store.loadModelContext(OTHER_SESSION_ID)).toEqual({
+        summary: null,
+        summaryThroughSeq: 0,
+        rows: [],
+      });
+    } finally {
+      await store.close();
+    }
+  }, 30_000);
+
+  it("does not change updated_at when saving a summary", async () => {
+    const store = createPostgresSessionStore({ connectionString: DATABASE_URL! });
+    try {
+      await store.appendMessage(SESSION_ID, "user", "q1");
+      await store.appendMessage(SESSION_ID, "assistant", "a1");
+      const before = (await store.loadConversation(SESSION_ID))?.updatedAt;
+
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await store.saveSummary(SESSION_ID, {
+        summary: "s",
+        throughSeq: 2,
+        expectedThroughSeq: 0,
+      });
+
+      expect((await store.loadConversation(SESSION_ID))?.updatedAt).toBe(before);
+    } finally {
+      await store.close();
+    }
+  }, 30_000);
+
+  it("bounds the context to the newest 400 rows and starts on a user row", async () => {
+    const store = createPostgresSessionStore({ connectionString: DATABASE_URL! });
+    try {
+      for (let index = 1; index <= 401; index += 1) {
+        await store.appendMessage(
+          SESSION_ID,
+          index % 2 === 1 ? "user" : "assistant",
+          `m${index}`,
+        );
+      }
+
+      const context = await store.loadModelContext(SESSION_ID);
+      expect(context.rows).toHaveLength(399);
+      expect(context.rows[0]).toMatchObject({ seq: 3, role: "user" });
+      expect(context.rows.at(-1)?.content).toBe("m401");
+    } finally {
+      await store.close();
+    }
+  }, 60_000);
 });

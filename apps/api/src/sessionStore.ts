@@ -1,27 +1,21 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { ConversationMessage } from "@portfolio/shared";
-import {
-  MAX_HISTORY_MESSAGE_CHARS,
-  MAX_HISTORY_MESSAGES,
-  UUID_PATTERN,
-} from "@portfolio/shared";
+import { UUID_PATTERN } from "@portfolio/shared";
 
 // Server-side session store backed by SQLite (node:sqlite, no dependency).
 // This is the source of truth for what the model sees and for recruiter
 // analytics:
 //
-//   sessions   one row per conversation (keyed by the client-generated UUID)
-//   messages   the full transcript, append-only — user/assistant turns now,
-//              'summary' rows reserved for compaction (phase 3)
-//   tool_calls every tool invocation + result, append-only (wired to the
-//              agent loop in phase 2 with the GitHub tool)
+//   sessions   one row per conversation (keyed by the client-generated UUID),
+//              carrying the rolling summary and its cursor
+//   messages   the full transcript, append-only — user/assistant turns
+//   tool_calls every tool invocation + result, append-only
 //   usage      tokens billed per request — feeds the budget ledger and
 //              survives restarts (in-memory counters could not)
 //
-// Compaction later only ADDS a cached summary + cursor; message rows are
-// never rewritten, so analytics always see complete transcripts.
+// Compaction only adds a summary + cursor to the session row; message rows
+// are never rewritten, so analytics always see complete transcripts.
 export type SessionStore = {
   ensureSession(sessionId: string): Promise<void>;
   appendMessage(
@@ -29,10 +23,24 @@ export type SessionStore = {
     role: "user" | "assistant",
     content: string,
   ): Promise<void>;
-  // The model-facing window: the most recent entries, oldest first, each
-  // clamped to MAX_HISTORY_MESSAGE_CHARS. Compaction will replace this with
-  // "summary + entries after the cursor" in phase 3.
-  loadRecentMessages(sessionId: string): Promise<ConversationMessage[]>;
+  // Summary, cursor and the rows after the cursor, read together. The token
+  // budget and turn grouping live in src/context, so both adapters return the
+  // same shape.
+  loadModelContext(sessionId: string): Promise<ModelContext>;
+  // The same context but from the OLDEST rows after the cursor, for
+  // compaction. `truncated` means more rows exist beyond the bound, so a
+  // backlog is waiting to be summarized.
+  loadCompactionContext(sessionId: string): Promise<CompactionContext>;
+  // Compare-and-swap: the summary was built from the state at
+  // expectedThroughSeq, so a moved cursor discards it.
+  saveSummary(
+    sessionId: string,
+    input: {
+      summary: string;
+      throughSeq: number;
+      expectedThroughSeq: number;
+    },
+  ): Promise<boolean>;
   dashboardOverview(range: "7d" | "30d" | "all"): Promise<DashboardOverview>;
   loadConversation(sessionId: string): Promise<StoredConversation | null>;
   appendToolCall(
@@ -49,6 +57,27 @@ export type SessionStore = {
   usageTokensSince(clientKey: string | null, sinceIso: string): Promise<number>;
   close(): Promise<void>;
 };
+
+export type ModelContextRow = {
+  seq: number;
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type ModelContext = {
+  summary: string | null;
+  summaryThroughSeq: number;
+  rows: ModelContextRow[];
+};
+
+export type CompactionContext = ModelContext & {
+  // True when more rows exist after the returned bound.
+  truncated: boolean;
+};
+
+// Safety bound on how many rows one load can return. It only matters when
+// compaction has not run for a long time; the token window trims further.
+const CONTEXT_ROW_LIMIT = 400;
 
 export type ConversationSummary = {
   sessionId: string;
@@ -96,9 +125,11 @@ export function createSessionStore({
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS sessions (
-      id         TEXT PRIMARY KEY,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      id                 TEXT PRIMARY KEY,
+      created_at         TEXT NOT NULL,
+      updated_at         TEXT NOT NULL,
+      summary            TEXT,
+      summary_through_seq INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS messages (
@@ -137,6 +168,21 @@ export function createSessionStore({
     CREATE INDEX IF NOT EXISTS idx_usage_client_day ON usage (client_key, created_at);
   `);
 
+  // Databases created before compaction existed need the two columns added.
+  // SQLite has no `ADD COLUMN IF NOT EXISTS`, so check first.
+  const sessionColumns = db.prepare("PRAGMA table_info(sessions)").all() as Array<{
+    name: string;
+  }>;
+  const sessionColumnNames = new Set(sessionColumns.map((column) => column.name));
+  if (!sessionColumnNames.has("summary")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN summary TEXT");
+  }
+  if (!sessionColumnNames.has("summary_through_seq")) {
+    db.exec(
+      "ALTER TABLE sessions ADD COLUMN summary_through_seq INTEGER NOT NULL DEFAULT 0",
+    );
+  }
+
   function assertSessionId(sessionId: string): void {
     // sessionId arrives from the client and is used as a database key. The
     // request schema enforces UUIDs; this guard is defense in depth for any
@@ -156,9 +202,33 @@ export function createSessionStore({
   const appendMessageStmt = db.prepare(
     "INSERT INTO messages (session_id, seq, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
   );
-  const recentMessagesStmt = db.prepare(
-    "SELECT seq, role, content FROM messages WHERE session_id = ? " +
-      "ORDER BY seq DESC LIMIT ?",
+  const contextStmt = db.prepare(
+    "SELECT s.summary AS summary, s.summary_through_seq AS summary_through_seq, " +
+      "m.seq AS seq, m.role AS role, m.content AS content " +
+      "FROM sessions s " +
+      "LEFT JOIN messages m " +
+      "  ON m.session_id = s.id " +
+      " AND m.seq > s.summary_through_seq " +
+      " AND m.role IN ('user', 'assistant') " +
+      "WHERE s.id = ? " +
+      "ORDER BY m.seq DESC " +
+      "LIMIT ?",
+  );
+  const saveSummaryStmt = db.prepare(
+    "UPDATE sessions SET summary = ?, summary_through_seq = ? " +
+      "WHERE id = ? AND summary_through_seq = ? AND ? > ?",
+  );
+  const compactionContextStmt = db.prepare(
+    "SELECT s.summary AS summary, s.summary_through_seq AS summary_through_seq, " +
+      "m.seq AS seq, m.role AS role, m.content AS content " +
+      "FROM sessions s " +
+      "LEFT JOIN messages m " +
+      "  ON m.session_id = s.id " +
+      " AND m.seq > s.summary_through_seq " +
+      " AND m.role IN ('user', 'assistant') " +
+      "WHERE s.id = ? " +
+      "ORDER BY m.seq ASC " +
+      "LIMIT ?",
   );
   const nextToolSeqStmt = db.prepare(
     "SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM tool_calls WHERE session_id = ?",
@@ -266,21 +336,109 @@ export function createSessionStore({
       );
     },
 
-    async loadRecentMessages(sessionId) {
+    async loadModelContext(sessionId) {
       assertSessionId(sessionId);
-      const rows = recentMessagesStmt.all(sessionId, MAX_HISTORY_MESSAGES) as Array<{
-        seq: number;
-        role: string;
-        content: string;
+      const rows = contextStmt.all(sessionId, CONTEXT_ROW_LIMIT + 1) as Array<{
+        summary: string | null;
+        summary_through_seq: number | null;
+        seq: number | null;
+        role: string | null;
+        content: string | null;
       }>;
-      // Ordered newest-first by the query; reverse to oldest-first for the
-      // model, clamp each entry to the effective cap.
-      return rows
-        .reverse()
+      if (rows.length === 0) {
+        return { summary: null, summaryThroughSeq: 0, rows: [] };
+      }
+
+      let messages = rows
+        .filter(
+          (row) =>
+            row.seq !== null && row.role !== null && row.content !== null,
+        )
         .map((row) => ({
-          role: row.role === "assistant" ? ("assistant" as const) : ("user" as const),
-          content: row.content.slice(0, MAX_HISTORY_MESSAGE_CHARS),
+          seq: Number(row.seq),
+          role:
+            row.role === "assistant"
+              ? ("assistant" as const)
+              : ("user" as const),
+          content: row.content as string,
+        }))
+        .reverse();
+
+      // The query returns the newest rows first. If the safety bound cut the
+      // history, drop the oldest of those rows and a partial leading turn so
+      // the window starts on a user row.
+      if (messages.length > CONTEXT_ROW_LIMIT) {
+        messages = messages.slice(messages.length - CONTEXT_ROW_LIMIT);
+        while (messages[0]?.role === "assistant") {
+          messages.shift();
+        }
+      }
+
+      return {
+        summary: rows[0]?.summary ?? null,
+        summaryThroughSeq: Number(rows[0]?.summary_through_seq ?? 0),
+        rows: messages,
+      };
+    },
+
+    async loadCompactionContext(sessionId) {
+      assertSessionId(sessionId);
+      const rows = compactionContextStmt.all(
+        sessionId,
+        CONTEXT_ROW_LIMIT + 1,
+      ) as Array<{
+        summary: string | null;
+        summary_through_seq: number | null;
+        seq: number | null;
+        role: string | null;
+        content: string | null;
+      }>;
+      if (rows.length === 0) {
+        return {
+          summary: null,
+          summaryThroughSeq: 0,
+          rows: [],
+          truncated: false,
+        };
+      }
+
+      // Oldest first. One extra row tells us whether more are waiting.
+      const messages = rows
+        .filter(
+          (row) =>
+            row.seq !== null && row.role !== null && row.content !== null,
+        )
+        .map((row) => ({
+          seq: Number(row.seq),
+          role:
+            row.role === "assistant"
+              ? ("assistant" as const)
+              : ("user" as const),
+          content: row.content as string,
         }));
+      const truncated = messages.length > CONTEXT_ROW_LIMIT;
+
+      return {
+        summary: rows[0]?.summary ?? null,
+        summaryThroughSeq: Number(rows[0]?.summary_through_seq ?? 0),
+        rows: truncated ? messages.slice(0, CONTEXT_ROW_LIMIT) : messages,
+        truncated,
+      };
+    },
+
+    async saveSummary(sessionId, input) {
+      assertSessionId(sessionId);
+      const result = saveSummaryStmt.run(
+        input.summary,
+        input.throughSeq,
+        sessionId,
+        input.expectedThroughSeq,
+        input.throughSeq,
+        input.expectedThroughSeq,
+      );
+      // The UPDATE does not touch updated_at: the admin dashboard reads it as
+      // conversation activity, and compaction is not activity.
+      return Number(result.changes) === 1;
     },
 
     async dashboardOverview(range) {

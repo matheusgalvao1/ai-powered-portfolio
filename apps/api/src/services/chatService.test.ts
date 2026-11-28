@@ -75,9 +75,9 @@ describe("createChatService", () => {
       emit(harness.events),
     );
 
-    expect(await harness.store.loadRecentMessages(UUID)).toEqual([
-      { role: "user", content: "hi" },
-      { role: "assistant", content: "ok" },
+    expect((await harness.store.loadModelContext(UUID)).rows).toEqual([
+      { seq: 1, role: "user", content: "hi" },
+      { seq: 2, role: "assistant", content: "ok" },
     ]);
     expect(harness.events).toEqual([
       expect.objectContaining({ type: "start", sessionId: UUID }),
@@ -99,10 +99,10 @@ describe("createChatService", () => {
       emit(harness.events),
     );
 
-    expect(await harness.store.loadRecentMessages(UUID)).toEqual([
-      { role: "user", content: "hi" },
-      { role: "assistant", content: "Let me check that." },
-      { role: "assistant", content: "Final answer." },
+    expect((await harness.store.loadModelContext(UUID)).rows).toEqual([
+      { seq: 1, role: "user", content: "hi" },
+      { seq: 2, role: "assistant", content: "Let me check that." },
+      { seq: 3, role: "assistant", content: "Final answer." },
     ]);
   });
 
@@ -116,12 +116,37 @@ describe("createChatService", () => {
       emit(harness.events),
     );
 
-    const history = harness.agentRun.mock.calls[0]?.[1] as Array<{ content: string }>;
-    expect(history).toEqual([
+    const sent = harness.agentRun.mock.calls[0]?.[1] as {
+      summary: string | null;
+      messages: Array<{ content: string }>;
+    };
+    expect(sent.summary).toBeNull();
+    expect(sent.messages).toEqual([
       { role: "user", content: "earlier question" },
       { role: "assistant", content: "earlier answer" },
     ]);
     expect(harness.agentRun.mock.calls[0]?.[0]).toBe("follow-up");
+  });
+
+  it("passes a stored summary to the agent", async () => {
+    const harness = makeService();
+    await harness.store.appendMessage(UUID, "user", "earlier question");
+    await harness.store.appendMessage(UUID, "assistant", "earlier answer");
+    await harness.store.saveSummary(UUID, {
+      summary: "Earlier summary.",
+      throughSeq: 2,
+      expectedThroughSeq: 0,
+    });
+
+    await harness.service.streamChat(
+      { message: "follow-up", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    const context = harness.agentRun.mock.calls[0]?.[1] as {
+      summary: string | null;
+    };
+    expect(context.summary).toBe("Earlier summary.");
   });
 
   it("emits BUDGET_EXHAUSTED, runs no agent, and persists nothing", async () => {
@@ -134,7 +159,7 @@ describe("createChatService", () => {
     );
 
     expect(harness.agentRun).not.toHaveBeenCalled();
-    expect(await harness.store.loadRecentMessages(UUID)).toEqual([]);
+    expect((await harness.store.loadModelContext(UUID)).rows).toEqual([]);
     expect(harness.events).toEqual([
       {
         type: "error",
@@ -182,9 +207,9 @@ describe("createChatService", () => {
       emit(harness.events),
     );
 
-    expect(await harness.store.loadRecentMessages(UUID)).toEqual([
-      { role: "user", content: "hi" },
-      { role: "assistant", content: INTERRUPTED_MARKER },
+    expect((await harness.store.loadModelContext(UUID)).rows).toEqual([
+      { seq: 1, role: "user", content: "hi" },
+      { seq: 2, role: "assistant", content: INTERRUPTED_MARKER },
     ]);
     expect(harness.events.some((event) => event.type === "error")).toBe(false);
   });
@@ -199,9 +224,9 @@ describe("createChatService", () => {
       emit(harness.events),
     );
 
-    expect(await harness.store.loadRecentMessages(UUID)).toEqual([
-      { role: "user", content: "hi" },
-      { role: "assistant", content: FAILED_MARKER },
+    expect((await harness.store.loadModelContext(UUID)).rows).toEqual([
+      { seq: 1, role: "user", content: "hi" },
+      { seq: 2, role: "assistant", content: FAILED_MARKER },
     ]);
     expect(harness.events.some((event) => event.type === "error")).toBe(true);
   });
@@ -216,9 +241,9 @@ describe("createChatService", () => {
       emit(harness.events),
     );
 
-    expect(await harness.store.loadRecentMessages(UUID)).toEqual([
-      { role: "user", content: "hi" },
-      { role: "assistant", content: FAILED_MARKER },
+    expect((await harness.store.loadModelContext(UUID)).rows).toEqual([
+      { seq: 1, role: "user", content: "hi" },
+      { seq: 2, role: "assistant", content: FAILED_MARKER },
     ]);
     expect(harness.events.some((event) => event.type === "error")).toBe(true);
   });
@@ -237,7 +262,7 @@ describe("createChatService", () => {
       emit(harness.events),
     );
 
-    const stored = await harness.store.loadRecentMessages(UUID);
+    const stored = (await harness.store.loadModelContext(UUID)).rows;
     expect(stored[0]?.content).toContain("[Attached files: jd.txt (text/plain)]");
   });
 
@@ -258,7 +283,7 @@ describe("createChatService", () => {
     expect(harness.agentRun.mock.calls[0]?.[2]).toEqual([
       { name: "report.pdf", mimeType: "application/pdf", data },
     ]);
-    const stored = await harness.store.loadRecentMessages(UUID);
+    const stored = (await harness.store.loadModelContext(UUID)).rows;
     expect(stored[0]?.content).toContain("[Attached files: report.pdf (application/pdf)]");
     expect(stored[0]?.content).not.toContain(data);
   });
@@ -284,7 +309,7 @@ describe("createChatService", () => {
     );
 
     expect(harness.agentRun).not.toHaveBeenCalled();
-    expect(await harness.store.loadRecentMessages(UUID)).toEqual([]);
+    expect((await harness.store.loadModelContext(UUID)).rows).toEqual([]);
     expect(harness.events).toEqual([
       expect.objectContaining({ type: "error", code: "VALIDATION_ERROR" }),
     ]);
@@ -311,7 +336,7 @@ describe("createChatService", () => {
     );
 
     expect(harness.agentRun).not.toHaveBeenCalled();
-    expect(await harness.store.loadRecentMessages(UUID)).toEqual([]);
+    expect((await harness.store.loadModelContext(UUID)).rows).toEqual([]);
     expect(harness.events).toEqual([
       expect.objectContaining({ type: "error", code: "VALIDATION_ERROR" }),
     ]);
@@ -333,12 +358,68 @@ describe("createChatService", () => {
     );
 
     expect(harness.agentRun).not.toHaveBeenCalled();
-    expect(await harness.store.loadRecentMessages(UUID)).toEqual([]);
+    expect((await harness.store.loadModelContext(UUID)).rows).toEqual([]);
     expect(harness.events).toEqual([
       expect.objectContaining({
         type: "error",
         message: expect.stringContaining("PDF attachments are not enabled"),
       }),
     ]);
+  });
+
+  it("reports whether the turn reached the store", async () => {
+    const harness = makeService();
+    expect(
+      await harness.service.streamChat(
+        { message: "hi", clientKey: "1.1.1.1", sessionId: UUID },
+        emit(harness.events),
+      ),
+    ).toEqual({ turnStored: true });
+
+    harness.ledgerHasHeadroom.mockReturnValue(false);
+    expect(
+      await harness.service.streamChat(
+        { message: "again", clientKey: "1.1.1.1", sessionId: UUID },
+        emit(harness.events),
+      ),
+    ).toEqual({ turnStored: false });
+
+    const aborted = makeService();
+    aborted.agentRun.mockImplementation(async () => {
+      const error = new Error("aborted");
+      error.name = "AbortError";
+      throw error;
+    });
+    expect(
+      await aborted.service.streamChat(
+        { message: "stop", clientKey: "1.1.1.1", sessionId: UUID },
+        emit(aborted.events),
+      ),
+    ).toEqual({ turnStored: true });
+  });
+
+  it("sends only the token-bounded window from a long history", async () => {
+    const harness = makeService();
+    // 60 rows of roughly 570 tokens each: well past the 24k hard cap.
+    const chunk = "x".repeat(2_000);
+    for (let index = 0; index < 60; index += 1) {
+      await harness.store.appendMessage(
+        UUID,
+        index % 2 === 0 ? "user" : "assistant",
+        chunk,
+      );
+    }
+
+    await harness.service.streamChat(
+      { message: "next", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    const context = harness.agentRun.mock.calls[0]?.[1] as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(context.messages.length).toBeLessThan(60);
+    expect(context.messages[0]?.role).toBe("user");
+    expect(context.messages.at(-1)?.role).toBe("assistant");
   });
 });
