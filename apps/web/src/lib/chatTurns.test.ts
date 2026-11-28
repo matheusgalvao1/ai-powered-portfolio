@@ -240,7 +240,10 @@ describe("pendingAssistantMessage", () => {
     const next = completeTurn(messages, "t1");
 
     expect(next.some((message) => message.id.endsWith(":pending"))).toBe(false);
-    expect(next.some((message) => message.text === "Answer.")).toBe(true);
+    expect(next.find((message) => message.text === "Answer.")).toMatchObject({
+      final: true,
+      status: "done",
+    });
   });
 
   it("drops the turn on restore if it never finished", () => {

@@ -257,10 +257,25 @@ export function applyTool(
 }
 
 export function completeTurn(messages: UiMessage[], turnId: string): UiMessage[] {
+  // Older APIs do not send message_end, so completion is also the fallback
+  // signal that the last non-empty text was the answer.
+  const lastTextIndex = messages.findLastIndex(
+    (message) =>
+      message.turnId === turnId &&
+      message.kind === "text" &&
+      message.text.trim().length > 0,
+  );
+
   return messages
-    .map((message): UiMessage =>
+    .map((message, index): UiMessage =>
       message.turnId === turnId
-        ? { ...message, status: message.status === "error" ? "error" : "done" }
+        ? {
+            ...message,
+            status: message.status === "error" ? "error" : "done",
+            ...(index === lastTextIndex && message.kind === "text"
+              ? { final: true }
+              : {}),
+          }
         : message,
     )
     .filter(
