@@ -1,0 +1,152 @@
+import type { TurnGroup, UiMessage } from "./chatTurns.js";
+
+export type PresentationMode = "timeline" | "status";
+
+const TOOL_LABELS: Record<string, string> = {
+  get_contact_information: "Looking up contact info",
+};
+
+export function toolLabel(name: string | undefined): string {
+  if (!name) {
+    return "Using a tool";
+  }
+  return TOOL_LABELS[name] ?? `Using ${name}`;
+}
+
+export type PresentedBlock =
+  | {
+      kind: "text";
+      id: string;
+      text: string;
+      final: boolean;
+      streaming: boolean;
+    }
+  | {
+      kind: "activity";
+      id: string;
+      activity: "thinking" | "tool";
+      label: string;
+      active: boolean;
+    }
+  | { kind: "error"; id: string; text: string }
+  | { kind: "interrupted"; id: string };
+
+export type PresentedTurn = {
+  id: string;
+  user: UiMessage | null;
+  blocks: PresentedBlock[];
+  status: TurnGroup["status"];
+};
+
+function textBlock(message: UiMessage): PresentedBlock {
+  return {
+    kind: "text",
+    id: message.id,
+    text: message.text,
+    final: message.final === true,
+    streaming: message.status === "pending" || message.status === "streaming",
+  };
+}
+
+function activityBlock(message: UiMessage): PresentedBlock {
+  return {
+    kind: "activity",
+    id: message.id,
+    activity: message.kind === "thinking" ? "thinking" : "tool",
+    label:
+      message.kind === "thinking" ? "Thinking" : toolLabel(message.toolName),
+    active:
+      message.status === "pending" || message.status === "streaming",
+  };
+}
+
+function terminalBlock(message: UiMessage): PresentedBlock | null {
+  if (message.kind === "error") {
+    return { kind: "error", id: message.id, text: message.text };
+  }
+  if (message.kind === "interrupted") {
+    return { kind: "interrupted", id: message.id };
+  }
+  return null;
+}
+
+function presentTimeline(turn: TurnGroup): PresentedBlock[] {
+  const blocks: PresentedBlock[] = [];
+  for (const item of turn.items) {
+    const terminal = terminalBlock(item);
+    if (terminal) {
+      blocks.push(terminal);
+    } else if (item.kind === "text") {
+      if (item.text.trim().length > 0) {
+        blocks.push(textBlock(item));
+      }
+    } else {
+      blocks.push(activityBlock(item));
+    }
+  }
+  return blocks;
+}
+
+// Pattern 1: one ephemeral status line plus the latest answer text. Earlier
+// narration disappears as soon as another activity or answer starts.
+function presentStatus(turn: TurnGroup): PresentedBlock[] {
+  const terminal = turn.items.find(
+    (item) => item.kind === "error" || item.kind === "interrupted",
+  );
+  if (terminal) {
+    const block = terminalBlock(terminal);
+    return block ? [block] : [];
+  }
+
+  const lastTextIndex = turn.items.findLastIndex(
+    (item) => item.kind === "text" && item.text.trim().length > 0,
+  );
+  const lastActivityIndex = turn.items.findLastIndex(
+    (item) => item.kind === "thinking" || item.kind === "tool",
+  );
+  const lastText = lastTextIndex >= 0 ? turn.items[lastTextIndex] : undefined;
+  const lastActivity =
+    lastActivityIndex >= 0 ? turn.items[lastActivityIndex] : undefined;
+
+  const blocks: PresentedBlock[] = [];
+
+  // While an activity is the newest thing on screen, it replaces the
+  // provisional answer text. Once newer text arrives, the activity disappears.
+  if (lastActivity && lastActivityIndex > lastTextIndex) {
+    blocks.push(activityBlock(lastActivity));
+  } else if (lastText && lastText.kind === "text") {
+    blocks.push(textBlock(lastText));
+  }
+
+  return blocks;
+}
+
+export function presentTurn(
+  turn: TurnGroup,
+  mode: PresentationMode,
+): PresentedTurn {
+  return {
+    id: turn.id,
+    user: turn.user,
+    blocks: mode === "timeline" ? presentTimeline(turn) : presentStatus(turn),
+    status: turn.status,
+  };
+}
+
+function configuredMode(): PresentationMode {
+  if (typeof window !== "undefined") {
+    const override = new URLSearchParams(window.location.search).get(
+      "presentation",
+    );
+    if (override === "timeline" || override === "status") {
+      return override;
+    }
+  }
+
+  const configured = import.meta.env.VITE_TURN_PRESENTATION;
+  return configured === "status" ? "status" : "timeline";
+}
+
+// One-line switch: set VITE_TURN_PRESENTATION=status at build time, or append
+// ?presentation=status locally. The stored transcript is identical either way.
+export const TURN_PRESENTATION: PresentationMode = configuredMode();

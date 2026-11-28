@@ -1,0 +1,185 @@
+import { describe, expect, it } from "vitest";
+import { groupTurns, type UiMessage } from "./chatTurns.js";
+import { presentTurn, toolLabel } from "./presentation.js";
+
+function userMessage(turnId: string): UiMessage {
+  return {
+    id: `${turnId}-user`,
+    turnId,
+    role: "user",
+    kind: "user",
+    text: "Question?",
+    status: "done",
+  };
+}
+
+function textPart(
+  turnId: string,
+  id: string,
+  text: string,
+  status: UiMessage["status"],
+  final: boolean,
+): UiMessage {
+  return {
+    id,
+    turnId,
+    role: "assistant",
+    kind: "text",
+    text,
+    status,
+    final,
+  };
+}
+
+function toolPart(
+  turnId: string,
+  id: string,
+  name: string,
+  status: UiMessage["status"],
+): UiMessage {
+  return {
+    id,
+    turnId,
+    role: "assistant",
+    kind: "tool",
+    text: "",
+    status,
+    toolName: name,
+    toolCallId: id,
+  };
+}
+
+function turnFrom(messages: UiMessage[]) {
+  const turn = groupTurns(messages)[0];
+  if (!turn) {
+    throw new Error("missing turn");
+  }
+  return turn;
+}
+
+describe("presentTurn timeline", () => {
+  it("renders every assistant message and activity in order", () => {
+    const turn = turnFrom([
+      userMessage("t1"),
+      textPart("t1", "m1", "Let me check.", "done", false),
+      toolPart("t1", "call_1", "get_contact_information", "done"),
+      textPart("t1", "m2", "He is available.", "done", true),
+    ]);
+
+    const view = presentTurn(turn, "timeline");
+
+    expect(view.blocks.map((block) => block.kind)).toEqual([
+      "text",
+      "activity",
+      "text",
+    ]);
+    expect(view.blocks[1]).toMatchObject({
+      label: "Looking up contact info",
+      active: false,
+    });
+    expect(view.blocks[2]).toMatchObject({
+      text: "He is available.",
+      final: true,
+    });
+  });
+});
+
+describe("presentTurn status", () => {
+  it("shows the active tool instead of the earlier narration", () => {
+    const turn = turnFrom([
+      userMessage("t1"),
+      textPart("t1", "m1", "Let me check.", "done", false),
+      toolPart("t1", "call_1", "get_contact_information", "streaming"),
+    ]);
+
+    const view = presentTurn(turn, "status");
+
+    expect(view.blocks).toHaveLength(1);
+    expect(view.blocks[0]).toMatchObject({
+      kind: "activity",
+      label: "Looking up contact info",
+      active: true,
+    });
+  });
+
+  it("shows only the latest answer text while it streams", () => {
+    const turn = turnFrom([
+      userMessage("t1"),
+      textPart("t1", "m1", "Narration.", "done", false),
+      toolPart("t1", "call_1", "get_contact_information", "done"),
+      textPart("t1", "m2", "He is available.", "streaming", false),
+    ]);
+
+    const view = presentTurn(turn, "status");
+
+    expect(view.blocks).toHaveLength(1);
+    expect(view.blocks[0]).toMatchObject({
+      kind: "text",
+      text: "He is available.",
+    });
+  });
+
+  it("shows only the final answer after completion", () => {
+    const turn = turnFrom([
+      userMessage("t1"),
+      textPart("t1", "m1", "Narration.", "done", false),
+      toolPart("t1", "call_1", "get_contact_information", "done"),
+      textPart("t1", "m2", "Answer.", "done", true),
+    ]);
+
+    const view = presentTurn(turn, "status");
+
+    expect(view.blocks).toEqual([
+      {
+        kind: "text",
+        id: "m2",
+        text: "Answer.",
+        final: true,
+        streaming: false,
+      },
+    ]);
+  });
+
+  it("renders a single error or interruption block", () => {
+    const errorTurn = groupTurns([
+      userMessage("t1"),
+      {
+        id: "e1",
+        turnId: "t1",
+        role: "error",
+        kind: "error",
+        text: "Nope",
+        status: "error",
+      },
+    ])[0];
+
+    const interruptedTurn = groupTurns([
+      userMessage("t2"),
+      {
+        id: "i1",
+        turnId: "t2",
+        role: "interrupted",
+        kind: "interrupted",
+        text: "",
+        status: "done",
+      },
+    ])[0];
+
+    expect(
+      errorTurn ? presentTurn(errorTurn, "status").blocks : [],
+    ).toEqual([{ kind: "error", id: "e1", text: "Nope" }]);
+    expect(
+      interruptedTurn ? presentTurn(interruptedTurn, "status").blocks : [],
+    ).toEqual([{ kind: "interrupted", id: "i1" }]);
+  });
+});
+
+describe("toolLabel", () => {
+  it("uses a human label for known tools and a safe fallback otherwise", () => {
+    expect(toolLabel("get_contact_information")).toBe(
+      "Looking up contact info",
+    );
+    expect(toolLabel("some_future_tool")).toBe("Using some_future_tool");
+    expect(toolLabel(undefined)).toBe("Using a tool");
+  });
+});

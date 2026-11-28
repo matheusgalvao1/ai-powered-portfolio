@@ -3,7 +3,9 @@ import type { TouchEvent, WheelEvent } from "react";
 import type { ChatAttachment } from "@portfolio/shared";
 import { useChat } from "../hooks/useChat.js";
 import { useIsCompact } from "../hooks/useIsCompact.js";
-import { Message } from "./Message.js";
+import { groupTurns } from "../lib/chatTurns.js";
+import { presentTurn, TURN_PRESENTATION } from "../lib/presentation.js";
+import { Turn } from "./Turn.js";
 import { Composer } from "./Composer.js";
 import { Sidebar } from "./Sidebar.js";
 import { SocialLinks } from "./SocialLinks.js";
@@ -153,12 +155,25 @@ export function ChatPanel() {
   // Collapsed by default: each visit starts with the history rail closed.
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // The orb parks beside the most recent real assistant message; interrupt
-  // and error tombstones never host it.
-  let orbIndex = -1;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i]?.role === "assistant") {
-      orbIndex = i;
+  // The orb parks beside the most recent real assistant turn; interrupt and
+  // error tombstones never host it.
+  const turns = groupTurns(messages).map((turn) =>
+    presentTurn(turn, TURN_PRESENTATION),
+  );
+  let orbTurnIndex = -1;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const turn = turns[i];
+    if (
+      turn &&
+      turn.status !== "error" &&
+      turn.status !== "interrupted" &&
+      (turn.id === "welcome" ||
+        turn.status === "streaming" ||
+        turn.blocks.some(
+          (block) => block.kind === "text" || block.kind === "activity",
+        ))
+    ) {
+      orbTurnIndex = i;
       break;
     }
   }
@@ -256,11 +271,12 @@ export function ChatPanel() {
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
         >
-          {messages.map((message, index) => (
-            <Message
-              key={message.id}
-              message={message}
-              hasOrb={index === orbIndex}
+          {turns.map((turn, index) => (
+            <Turn
+              key={turn.id}
+              turn={turn}
+              hasOrb={index === orbTurnIndex}
+              isCompact={isCompact}
             />
           ))}
         </div>
