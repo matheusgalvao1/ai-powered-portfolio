@@ -66,10 +66,24 @@ export function ActivityRow({
       }`}
       aria-label={`${label}, ${active ? "in progress" : "completed"}`}
     >
-      <span
-        className={`message-activity-dot${active ? " active" : ""}`}
-        aria-hidden="true"
-      />
+      {active ? (
+        <span className="message-activity-dot active" aria-hidden="true" />
+      ) : (
+        <svg
+          className="message-activity-check"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="m3.5 8.5 3 3 6-7"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
       <span className="message-activity-label">{label}</span>
     </div>
   );

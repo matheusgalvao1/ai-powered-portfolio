@@ -629,6 +629,13 @@ body {
   background: var(--text-faint);
 }
 
+.message-activity-check {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
 .message-activity-dot.active {
   background: var(--text-muted);
   animation: activity-pulse 1.2s ease-in-out infinite;
@@ -857,6 +864,15 @@ body {
     flex-direction: row;
     align-items: center;
     margin: 0 0 0.35rem;
+  }
+
+  .turn {
+    gap: 0.625rem;
+  }
+
+  .message-activity-row {
+    font-size: 0.78rem;
+    overflow-wrap: anywhere;
   }
 
   .message.assistant.last {

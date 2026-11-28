@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { groupTurns, type UiMessage } from "../lib/chatTurns.js";
 import { presentTurn } from "../lib/presentation.js";
+import { ActivityRow } from "./Message.js";
 import { Turn } from "./Turn.js";
 
 function buildTurn() {
@@ -81,5 +82,29 @@ describe("Turn", () => {
     expect(html).not.toContain("Let me check.");
     expect(html).not.toContain("Looking up contact info");
     expect(html).toContain("He is available.");
+  });
+});
+
+describe("ActivityRow", () => {
+  it("announces active and completed states accessibly", () => {
+    const active = renderToStaticMarkup(
+      <ActivityRow
+        label="Looking up contact info"
+        active
+        hasOrb={false}
+      />,
+    );
+    const completed = renderToStaticMarkup(
+      <ActivityRow
+        label="Looking up contact info"
+        active={false}
+        hasOrb={false}
+      />,
+    );
+
+    expect(active).toContain('aria-label="Looking up contact info, in progress"');
+    expect(active).toContain("message-activity-dot");
+    expect(completed).toContain('aria-label="Looking up contact info, completed"');
+    expect(completed).toContain("message-activity-check");
   });
 });
