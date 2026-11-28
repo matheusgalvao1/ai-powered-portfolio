@@ -44,6 +44,14 @@ export type StopReason =
   | "refusal"
   | "unknown";
 
+// One assistant text message produced by a single model call. A turn can
+// contain several: narration before/between tool calls plus the final answer.
+export type AssistantTextPart = {
+  id: string;
+  content: string;
+  final: boolean;
+};
+
 // Unified state: one object carries steps, status, the message array, and
 // the final answer. The loop is a reducer over this — state in, state out —
 // which is what makes it unit-testable without mocking HTTP.
@@ -52,6 +60,9 @@ export type AgentState = {
   steps: number;
   toolCallsUsed: number;
   messages: AgentMessage[];
+  // Every assistant text message streamed during this turn, in order. The
+  // chat service persists these separately; the final one is `answer`.
+  assistantMessages: AssistantTextPart[];
   answer: string;
   // Set when the model hit the output-token cap (stopReason "max_tokens"),
   // so callers can tell a naturally-finished answer from a cut-off one.

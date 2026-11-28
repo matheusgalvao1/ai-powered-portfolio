@@ -51,12 +51,15 @@ Responds as `text/event-stream` (SSE), one JSON object per `data:` frame:
 
 ```ts
 { type: "start"; requestId: string; sessionId: string }
-{ type: "token"; value: string }
-{ type: "tool"; name: string; status: "started" | "completed" }   // name only — never arguments or results
+{ type: "token"; value: string; messageId?: string }
+{ type: "message_end"; messageId: string; final: boolean; truncated?: boolean }
+{ type: "tool"; name: string; status: "started" | "completed"; toolCallId?: string } // name only — never arguments or results
 { type: "thinking"; status: "started" | "stopped" }               // only on models that emit reasoning deltas
 { type: "complete" }
 { type: "error"; code: string; message: string }
 ```
+
+Each model call that produces text gets its own `messageId`; `message_end` closes it and says whether it was the final answer. The API persists each non-empty assistant text message as its own row so the live UI, admin transcript, and next-turn model history agree.
 
 The conversation lives **server-side** in the configured session store: the client only sends its session id, and the server loads the model-facing history (most recent entries, clamped) and appends each turn — including markers when a turn is stopped or fails. Development uses SQLite; production uses Neon Postgres. Aborted requests also abort the upstream model call.
 

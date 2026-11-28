@@ -18,6 +18,7 @@ function completeState(): AgentState {
     steps: 1,
     toolCallsUsed: 0,
     messages: [],
+    assistantMessages: [{ id: "m1", content: "ok", final: true }],
     answer: "ok",
     truncated: false,
     usage: { inputTokens: 10, outputTokens: 5 },
@@ -81,6 +82,27 @@ describe("createChatService", () => {
     expect(harness.events).toEqual([
       expect.objectContaining({ type: "start", sessionId: UUID }),
       { type: "complete" },
+    ]);
+  });
+
+  it("persists every assistant message in order", async () => {
+    const state = completeState();
+    state.answer = "Final answer.";
+    state.assistantMessages = [
+      { id: "m1", content: "Let me check that.", final: false },
+      { id: "m2", content: "Final answer.", final: true },
+    ];
+    const harness = makeService(state);
+
+    await harness.service.streamChat(
+      { message: "hi", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    expect(await harness.store.loadRecentMessages(UUID)).toEqual([
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "Let me check that." },
+      { role: "assistant", content: "Final answer." },
     ]);
   });
 

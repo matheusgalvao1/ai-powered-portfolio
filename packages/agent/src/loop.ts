@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ConversationMessage } from "@portfolio/shared";
 import type {
   AgentLoopDeps,
@@ -56,6 +57,28 @@ function createUserMessage(
   return { role: "user", content: parts };
 }
 
+// The store keeps one row per assistant text message so the UI and admin
+// transcript can preserve boundaries. Providers generally expect alternating
+// roles, and the tool calls that originally separated these messages are not
+// persisted, so merge adjacent assistant rows back into one native message
+// when rebuilding the model-facing history.
+function conversationToMessages(
+  conversation: ConversationMessage[],
+): AgentMessage[] {
+  const messages: AgentMessage[] = [];
+
+  for (const entry of conversation) {
+    const last = messages[messages.length - 1];
+    if (entry.role === "assistant" && last?.role === "assistant") {
+      last.content = `${last.content}\n\n${entry.content}`;
+    } else {
+      messages.push({ role: entry.role, content: entry.content });
+    }
+  }
+
+  return messages;
+}
+
 export function createInitialState(
   message: string,
   conversation: ConversationMessage[],
@@ -66,9 +89,10 @@ export function createInitialState(
     steps: 0,
     toolCallsUsed: 0,
     messages: [
-      ...conversation.map((entry) => ({ role: entry.role, content: entry.content })),
+      ...conversationToMessages(conversation),
       createUserMessage(message, attachments),
     ],
+    assistantMessages: [],
     answer: "",
     truncated: false,
     usage: { inputTokens: 0, outputTokens: 0 },
@@ -85,16 +109,27 @@ export async function runAgentLoop(
   deps: AgentLoopDeps,
   emit: EmitFn,
 ): Promise<AgentState> {
-  const state: AgentState = { ...initial, messages: [...initial.messages] };
+  const state: AgentState = {
+    ...initial,
+    messages: [...initial.messages],
+    assistantMessages: [...initial.assistantMessages],
+  };
   let retriedEmpty = false;
 
   while (state.status === "running" && state.steps < deps.maxIterations) {
     state.steps += 1;
 
+    let messageId: string | undefined;
+    let stepText = "";
+
     const response = await deps.step({
       messages: state.messages,
       signal: deps.signal,
-      onToken: (value) => emit({ type: "token", value }),
+      onToken: (value) => {
+        messageId ??= randomUUID();
+        stepText += value;
+        emit({ type: "token", value, messageId });
+      },
       onThinking: (status) => emit({ type: "thinking", status }),
     });
 
@@ -106,10 +141,37 @@ export async function runAgentLoop(
     }
 
     const stopReason = response.stopReason ?? "unknown";
+    const blocked = stopReason === "content_filter" || stopReason === "refusal";
+    const malformedTools =
+      stopReason === "tool_calls" && response.toolUses.length === 0;
+    const truncatedTools =
+      response.toolUses.length > 0 && stopReason === "max_tokens";
+    const final =
+      !blocked &&
+      !malformedTools &&
+      !truncatedTools &&
+      response.toolUses.length === 0 &&
+      stepText.trim().length > 0;
+
+    if (messageId) {
+      emit({
+        type: "message_end",
+        messageId,
+        final,
+        ...(final && stopReason === "max_tokens" ? { truncated: true } : {}),
+      });
+      if (stepText.trim().length > 0 && !blocked && !malformedTools && !truncatedTools) {
+        state.assistantMessages.push({
+          id: messageId,
+          content: stepText,
+          final,
+        });
+      }
+    }
 
     // A provider-side block or refusal is never a usable answer, even when it
     // arrives with text.
-    if (stopReason === "content_filter" || stopReason === "refusal") {
+    if (blocked) {
       console.warn(
         `[agent] response blocked (stopReason=${stopReason}) at step ${state.steps}`,
       );
@@ -119,7 +181,7 @@ export async function runAgentLoop(
 
     // Some routes report a tool request but the stream contains no parseable
     // calls. Treating the text as final would silently drop the action.
-    if (stopReason === "tool_calls" && response.toolUses.length === 0) {
+    if (malformedTools) {
       console.warn(
         `[agent] tool_calls stop reason without parsed calls at step ${state.steps}`,
       );
@@ -129,7 +191,7 @@ export async function runAgentLoop(
 
     // Truncated tool arguments are incomplete by definition; executing them
     // would run a tool with invented input.
-    if (response.toolUses.length > 0 && stopReason === "max_tokens") {
+    if (truncatedTools) {
       console.warn(`[agent] tool call truncated at max_tokens at step ${state.steps}`);
       state.status = "failed";
       return state;
@@ -183,7 +245,12 @@ export async function runAgentLoop(
       }
 
       state.toolCallsUsed += 1;
-      emit({ type: "tool", name: call.name, status: "started" });
+      emit({
+        type: "tool",
+        name: call.name,
+        status: "started",
+        toolCallId: call.toolUseId,
+      });
       const outcome = await deps.tools.execute(call.name, call.input);
       state.messages.push({
         role: "tool",
@@ -191,7 +258,12 @@ export async function runAgentLoop(
         name: call.name,
         content: JSON.stringify(outcome.ok ? outcome.result : { error: outcome.error }),
       });
-      emit({ type: "tool", name: call.name, status: "completed" });
+      emit({
+        type: "tool",
+        name: call.name,
+        status: "completed",
+        toolCallId: call.toolUseId,
+      });
     }
   }
 

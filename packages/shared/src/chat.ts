@@ -103,6 +103,19 @@ export const ChatStreamEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("token"),
     value: z.string(),
+    // Identifies the assistant message this delta belongs to. Optional so a
+    // new client can fall back to a single part when talking to an older API
+    // during a rolling deploy.
+    messageId: z.string().min(1).optional(),
+  }),
+  // Closes one assistant message and says whether it was the final answer.
+  // Finality is only known after a model call returns, because the model
+  // decides whether to request tools at the end of the response.
+  z.object({
+    type: z.literal("message_end"),
+    messageId: z.string().min(1),
+    final: z.boolean(),
+    truncated: z.boolean().optional(),
   }),
   // Tool activity carries the name and lifecycle only — never arguments or
   // results, by design.
@@ -110,6 +123,7 @@ export const ChatStreamEventSchema = z.discriminatedUnion("type", [
     type: z.literal("tool"),
     name: z.string(),
     status: z.enum(["started", "completed"]),
+    toolCallId: z.string().min(1).optional(),
   }),
   // Signals that the model is reasoning, without the reasoning content
   // itself. Only fires on models that emit reasoning deltas through the

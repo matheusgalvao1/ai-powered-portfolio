@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ChatRequestSchema,
+  ChatStreamEventSchema,
   MAX_ATTACHMENT_FILES,
   MAX_ATTACHMENT_BYTES,
   MAX_MESSAGE_CHARS,
@@ -148,5 +149,62 @@ describe("ChatRequestSchema", () => {
       attachments,
     });
     expect(result.success).toBe(false);
+  });
+});
+
+describe("ChatStreamEventSchema", () => {
+  it("accepts token deltas with and without a message id", () => {
+    expect(
+      ChatStreamEventSchema.safeParse({ type: "token", value: "hi" }).success,
+    ).toBe(true);
+    expect(
+      ChatStreamEventSchema.safeParse({
+        type: "token",
+        value: "hi",
+        messageId: "msg-a",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("requires an assistant message boundary before completion", () => {
+    expect(
+      ChatStreamEventSchema.safeParse({
+        type: "message_end",
+        messageId: "msg-a",
+        final: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      ChatStreamEventSchema.safeParse({
+        type: "message_end",
+        messageId: "msg-a",
+        final: true,
+        truncated: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      ChatStreamEventSchema.safeParse({ type: "message_end", final: true })
+        .success,
+    ).toBe(false);
+  });
+
+  it("carries tool call ids without exposing arguments or results", () => {
+    const result = ChatStreamEventSchema.safeParse({
+      type: "tool",
+      name: "get_contact_information",
+      status: "started",
+      toolCallId: "call_1",
+    });
+    expect(result.success).toBe(true);
+    const withExtras = ChatStreamEventSchema.safeParse({
+      type: "tool",
+      name: "get_contact_information",
+      status: "started",
+      arguments: { secret: true },
+    });
+    expect(withExtras.success).toBe(true);
+    if (withExtras.success) {
+      expect("arguments" in withExtras.data).toBe(false);
+    }
   });
 });
