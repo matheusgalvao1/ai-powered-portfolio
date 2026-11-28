@@ -231,3 +231,83 @@ describe("toolLabel", () => {
     expect(toolLabel(undefined)).toBe("Using a tool");
   });
 });
+
+function questionPart(
+  turnId: string,
+  id: string,
+  text: string,
+  options: string[],
+  extra: Partial<NonNullable<UiMessage["question"]>> = {},
+): UiMessage {
+  return {
+    id,
+    turnId,
+    role: "assistant",
+    kind: "question",
+    text,
+    status: "done",
+    question: { options, ...extra },
+  };
+}
+
+describe("presentTurn questions", () => {
+  it("keeps the welcome greeting and starter question in status mode", () => {
+    const turn = turnFrom([
+      {
+        id: "welcome",
+        turnId: "welcome",
+        role: "assistant",
+        kind: "text",
+        text: "Hi!",
+        status: "done",
+        final: true,
+      },
+      questionPart("welcome", "welcome-question", "Where to start?", [
+        "Experience",
+        "Projects",
+      ]),
+    ]);
+
+    const view = presentTurn(turn, "status");
+
+    expect(view.blocks.map((block) => block.kind)).toEqual(["text", "question"]);
+  });
+
+  it("keeps the question card and its options in the timeline", () => {
+    const turn = turnFrom([
+      userMessage("t1"),
+      questionPart("t1", "q1", "Which project?", ["Portfolio", "Tooling"]),
+    ]);
+
+    expect(presentTurn(turn, "timeline").blocks).toEqual([
+      {
+        kind: "question",
+        id: "q1",
+        text: "Which project?",
+        options: ["Portfolio", "Tooling"],
+        answered: false,
+      },
+    ]);
+  });
+
+  it("shows the question in status mode instead of earlier narration", () => {
+    const turn = turnFrom([
+      userMessage("t1"),
+      textPart("t1", "m1", "Narration.", "done", false),
+      questionPart("t1", "q1", "Which project?", ["Portfolio", "Tooling"], {
+        selected: "Tooling",
+        answered: true,
+      }),
+    ]);
+
+    const view = presentTurn(turn, "status");
+
+    expect(view.blocks).toHaveLength(1);
+    expect(view.blocks[0]).toMatchObject({
+      kind: "question",
+      text: "Which project?",
+      selected: "Tooling",
+      answered: true,
+    });
+  });
+});

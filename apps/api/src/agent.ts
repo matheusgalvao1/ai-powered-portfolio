@@ -8,6 +8,7 @@ import {
   type UserAttachment,
 } from "@portfolio/agent";
 import {
+  createAskUserTool,
   createGetContactInformationTool,
   createToolRegistry,
 } from "@portfolio/tools";
@@ -43,6 +44,7 @@ export type PortfolioAgent = {
 export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioAgent {
   const registry = createToolRegistry([
     createGetContactInformationTool(contactConfig),
+    createAskUserTool(),
   ]);
 
   const step = createOpenAICompatibleStep({

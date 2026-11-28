@@ -1,4 +1,4 @@
-import type { UiMessage, UiMessageAttachment } from "./chatTurns.js";
+import type { UiMessage, UiMessageAttachment, UiQuestion } from "./chatTurns.js";
 
 export type ConversationSummary = {
   id: string;
@@ -71,6 +71,23 @@ function asAttachments(value: unknown): UiMessageAttachment[] | undefined {
   return attachments.length > 0 ? attachments : undefined;
 }
 
+function asQuestion(value: unknown): UiQuestion | undefined {
+  if (!isRecord(value) || !Array.isArray(value.options)) {
+    return undefined;
+  }
+  const options = value.options.filter(
+    (option): option is string => typeof option === "string" && option.length > 0,
+  );
+  if (options.length < 2) {
+    return undefined;
+  }
+  return {
+    options,
+    ...(typeof value.selected === "string" ? { selected: value.selected } : {}),
+    ...(value.answered === true ? { answered: true } : {}),
+  };
+}
+
 // Convert the old flat message list into turn-scoped parts. Legacy assistant
 // bubbles already merged narration with the answer, so they become one final
 // text part; new conversations keep their original boundaries.
@@ -91,6 +108,18 @@ export function migrateStoredMessages(raw: unknown[]): UiMessage[] {
 
     // Already in the turn-parts shape: keep it, filling only missing fields.
     if (typeof value.turnId === "string" && typeof value.kind === "string") {
+      const question = asQuestion(value.question);
+      const kind: UiMessage["kind"] =
+        value.kind === "question" && question
+          ? "question"
+          : value.kind === "user" ||
+              value.kind === "text" ||
+              value.kind === "thinking" ||
+              value.kind === "tool" ||
+              value.kind === "error" ||
+              value.kind === "interrupted"
+            ? value.kind
+            : "text";
       messages.push({
         id:
           typeof value.id === "string" ? value.id : `restored-${index}`,
@@ -101,15 +130,7 @@ export function migrateStoredMessages(raw: unknown[]): UiMessage[] {
           value.role === "interrupted"
             ? value.role
             : "assistant",
-        kind:
-          value.kind === "user" ||
-          value.kind === "text" ||
-          value.kind === "thinking" ||
-          value.kind === "tool" ||
-          value.kind === "error" ||
-          value.kind === "interrupted"
-            ? value.kind
-            : "text",
+        kind,
         text,
         status,
         ...(typeof value.final === "boolean" ? { final: value.final } : {}),
@@ -119,6 +140,7 @@ export function migrateStoredMessages(raw: unknown[]): UiMessage[] {
         ...(typeof value.toolName === "string"
           ? { toolName: value.toolName }
           : {}),
+        ...(question ? { question } : {}),
         ...(attachments ? { attachments } : {}),
       });
       return;

@@ -28,6 +28,14 @@ export type PresentedBlock =
       label: string;
       active: boolean;
     }
+  | {
+      kind: "question";
+      id: string;
+      text: string;
+      options: string[];
+      selected?: string;
+      answered: boolean;
+    }
   | { kind: "error"; id: string; text: string }
   | { kind: "interrupted"; id: string };
 
@@ -81,6 +89,26 @@ function terminalBlock(message: UiMessage): PresentedBlock | null {
   return null;
 }
 
+function isQuestionMessage(
+  message: UiMessage,
+): message is UiMessage & { question: NonNullable<UiMessage["question"]> } {
+  return message.kind === "question" && message.question !== undefined;
+}
+
+function questionBlock(message: UiMessage): PresentedBlock | null {
+  if (!isQuestionMessage(message)) {
+    return null;
+  }
+  return {
+    kind: "question",
+    id: message.id,
+    text: message.text,
+    options: message.question.options,
+    ...(message.question.selected ? { selected: message.question.selected } : {}),
+    answered: message.question.answered === true,
+  };
+}
+
 function presentTimeline(turn: TurnGroup): PresentedBlock[] {
   const blocks: PresentedBlock[] = [];
   for (const item of turn.items) {
@@ -90,6 +118,11 @@ function presentTimeline(turn: TurnGroup): PresentedBlock[] {
     } else if (item.kind === "text") {
       if (item.text.trim().length > 0) {
         blocks.push(textBlock(item));
+      }
+    } else if (item.kind === "question") {
+      const question = questionBlock(item);
+      if (question) {
+        blocks.push(question);
       }
     } else if (isVisibleActivity(item)) {
       blocks.push(activityBlock(item));
@@ -101,12 +134,27 @@ function presentTimeline(turn: TurnGroup): PresentedBlock[] {
 // Pattern 1: one ephemeral status line plus the latest answer text. Earlier
 // narration disappears as soon as another activity or answer starts.
 function presentStatus(turn: TurnGroup): PresentedBlock[] {
+  // The welcome turn pairs the greeting with its starter question, so keep
+  // both: the greeting is the first impression, the card is the next action.
+  if (turn.id === "welcome") {
+    return presentTimeline(turn);
+  }
+
   const terminal = turn.items.find(
     (item) => item.kind === "error" || item.kind === "interrupted",
   );
   if (terminal) {
     const block = terminalBlock(terminal);
     return block ? [block] : [];
+  }
+
+  // A question is the last thing in its turn and must stay actionable.
+  const lastQuestion = turn.items.findLast(isQuestionMessage);
+  if (lastQuestion) {
+    const block = questionBlock(lastQuestion);
+    if (block) {
+      return [block];
+    }
   }
 
   const lastTextIndex = turn.items.findLastIndex(

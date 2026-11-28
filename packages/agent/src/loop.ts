@@ -3,6 +3,7 @@ import type { ConversationMessage } from "@portfolio/shared";
 import type {
   AgentLoopDeps,
   AgentMessage,
+  AgentQuestion,
   AgentState,
   EmitFn,
   UserAttachment,
@@ -301,25 +302,51 @@ export async function runAgentLoop(
       }
 
       state.toolCallsUsed += 1;
-      emit({
-        type: "tool",
-        name: call.name,
-        status: "started",
-        toolCallId: call.toolUseId,
-      });
+
+      // A terminal tool ends the turn on success, so its lifecycle is not
+      // shown as tool activity — the question card replaces it.
+      const terminal = deps.tools.terminalOf(call.name);
+
+      if (!terminal) {
+        emit({
+          type: "tool",
+          name: call.name,
+          status: "started",
+          toolCallId: call.toolUseId,
+        });
+      }
+
       const outcome = await deps.tools.execute(call.name, call.input);
+
+      if (terminal === "question" && outcome.ok) {
+        const question = outcome.result as AgentQuestion;
+        state.status = "complete";
+        state.answer = question.question;
+        state.question = question;
+        emit({
+          type: "question",
+          questionId: randomUUID(),
+          question: question.question,
+          options: question.options,
+        });
+        return state;
+      }
+
       state.messages.push({
         role: "tool",
         tool_call_id: call.toolUseId,
         name: call.name,
         content: JSON.stringify(outcome.ok ? outcome.result : { error: outcome.error }),
       });
-      emit({
-        type: "tool",
-        name: call.name,
-        status: "completed",
-        toolCallId: call.toolUseId,
-      });
+
+      if (!terminal) {
+        emit({
+          type: "tool",
+          name: call.name,
+          status: "completed",
+          toolCallId: call.toolUseId,
+        });
+      }
     }
   }
 

@@ -153,9 +153,15 @@ export function createChatService({
           for (const part of assistantParts) {
             await store.appendMessage(sessionId, "assistant", part.content);
           }
-        } else {
+        } else if (!result.question) {
           // Defensive fallback for agents that only report `answer`.
           await store.appendMessage(sessionId, "assistant", result.answer);
+        }
+        // A clarifying question is the assistant's last message of the turn.
+        // Persisting it keeps the next turn's history honest: the visitor's
+        // choice arrives as a user message right after the question.
+        if (result.question) {
+          await store.appendMessage(sessionId, "assistant", result.question.question);
         }
         emit({ type: "complete" });
         return { turnStored: true };

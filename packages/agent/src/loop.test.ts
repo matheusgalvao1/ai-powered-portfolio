@@ -6,8 +6,13 @@ import type { AgentLoopDeps, AgentMessage, StepResult } from "./types.js";
 
 function fakeRegistry(
   execute: ToolRegistry["execute"] = async () => ({ ok: true, result: { data: 1 } }),
+  terminalName?: string,
 ): ToolRegistry {
-  return { specs: () => [], execute };
+  return {
+    specs: () => [],
+    execute,
+    terminalOf: (name) => (name === terminalName ? "question" : undefined),
+  };
 }
 
 type StepCall = { messages: AgentMessage[] };
@@ -456,5 +461,51 @@ describe("runAgentLoop", () => {
         file_data: "data:application/pdf;base64,JVBERi0x",
       },
     });
+  });
+
+  it("ends the turn with a question instead of returning it to the model", async () => {
+    const registry = fakeRegistry(
+      async () => ({
+        ok: true,
+        result: { question: "Which project?", options: ["Portfolio", "Tooling"] },
+      }),
+      "ask_user",
+    );
+    const { deps, events, calls } = makeDeps(
+      [
+        {
+          text: "One quick question.",
+          toolUses: [
+            toolCall("call_q", "ask_user", {
+              question: "Which project?",
+              options: ["Portfolio", "Tooling"],
+            }),
+          ],
+          stopReason: "tool_calls",
+        },
+      ],
+      { tools: registry },
+    );
+
+    const state = await runAgentLoop(
+      createInitialState("Tell me about your work", []),
+      deps,
+      emitInto(events),
+    );
+
+    expect(state.status).toBe("complete");
+    expect(state.answer).toBe("Which project?");
+    expect(state.question).toEqual({
+      question: "Which project?",
+      options: ["Portfolio", "Tooling"],
+    });
+    expect(events.some((event) => event.type === "tool")).toBe(false);
+    expect(events.find((event) => event.type === "question")).toMatchObject({
+      question: "Which project?",
+      options: ["Portfolio", "Tooling"],
+    });
+    // No second model call: the visitor's choice arrives as the next message.
+    expect(calls).toHaveLength(1);
+    expect(state.messages.some((message) => message.role === "tool")).toBe(false);
   });
 });

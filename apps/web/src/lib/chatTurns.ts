@@ -14,10 +14,19 @@ export type UiMessageKind =
   | "text"
   | "thinking"
   | "tool"
+  | "question"
   | "error"
   | "interrupted";
 
 export type UiMessageStatus = "pending" | "streaming" | "done" | "error";
+
+// A clarifying question rendered as options. `answered` is set when the next
+// turn starts, whether the visitor clicked an option or typed a reply.
+export type UiQuestion = {
+  options: string[];
+  selected?: string;
+  answered?: boolean;
+};
 
 export type UiMessage = {
   id: string;
@@ -31,6 +40,7 @@ export type UiMessage = {
   final?: boolean;
   toolCallId?: string;
   toolName?: string;
+  question?: UiQuestion;
   attachments?: UiMessageAttachment[];
 };
 
@@ -54,6 +64,28 @@ export function welcomeMessage(): UiMessage {
     text: "",
     status: "streaming",
     final: true,
+  };
+}
+
+// A static starter card under the welcome line. It is rendered without any
+// model call, so the first turn costs nothing until the visitor picks an
+// option or types; the choice then follows the normal ask_user answer path.
+export function welcomeQuestionMessage(): UiMessage {
+  return {
+    id: "welcome-question",
+    turnId: WELCOME_ID,
+    role: "assistant",
+    kind: "question",
+    text: "What would you like to explore first?",
+    status: "done",
+    question: {
+      options: [
+        "Tell me about his experience",
+        "Show me his projects",
+        "What does he work with?",
+        "How can I get in touch?",
+      ],
+    },
   };
 }
 
@@ -87,7 +119,8 @@ function assistantTurnItems(messages: UiMessage[], turnId: string): UiMessage[] 
       message.turnId === turnId &&
       (message.kind === "text" ||
         message.kind === "thinking" ||
-        message.kind === "tool"),
+        message.kind === "tool" ||
+        message.kind === "question"),
   );
 }
 
@@ -97,7 +130,8 @@ function withoutAssistantItems(messages: UiMessage[], turnId: string): UiMessage
       message.turnId !== turnId ||
       (message.kind !== "text" &&
         message.kind !== "thinking" &&
-        message.kind !== "tool"),
+        message.kind !== "tool" &&
+        message.kind !== "question"),
   );
 }
 
@@ -253,6 +287,55 @@ export function applyTool(
 
   return messages.map((message, messageIndex) =>
     messageIndex === index ? { ...message, status: "done" } : message,
+  );
+}
+
+export function applyQuestion(
+  messages: UiMessage[],
+  turnId: string,
+  event: Extract<ChatStreamEvent, { type: "question" }>,
+): UiMessage[] {
+  return [
+    ...messages,
+    {
+      id: event.questionId,
+      turnId,
+      role: "assistant",
+      kind: "question",
+      text: event.question,
+      status: "done",
+      question: { options: event.options },
+    },
+  ];
+}
+
+// The visitor picked an option: keep the card in the transcript with the
+// choice visible, and let sendMessage append their answer as a user message.
+export function selectQuestionOption(
+  messages: UiMessage[],
+  messageId: string,
+  option: string,
+): UiMessage[] {
+  return messages.map((message) =>
+    message.id === messageId && message.kind === "question" && message.question
+      ? {
+          ...message,
+          question: { ...message.question, answered: true, selected: option },
+        }
+      : message,
+  );
+}
+
+// Typing a reply answers an open question just as well as clicking. Any later
+// user message closes the cards still waiting, so they cannot be clicked after
+// the conversation has moved on.
+export function answerPendingQuestions(messages: UiMessage[]): UiMessage[] {
+  return messages.map((message) =>
+    message.kind === "question" &&
+    message.question &&
+    !message.question.answered
+      ? { ...message, question: { ...message.question, answered: true } }
+      : message,
   );
 }
 

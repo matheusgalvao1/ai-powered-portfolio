@@ -49,10 +49,14 @@ export function Composer({
   disabled,
   onSubmit,
   onStop,
+  focusRequest = 0,
 }: {
   disabled: boolean;
   onSubmit: (message: string, attachments: ChatAttachment[]) => void;
   onStop: () => void;
+  // Changes when another surface asks for focus, e.g. a question card's
+  // "Other (type on the chat)" row. The value itself is not used.
+  focusRequest?: number;
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -64,7 +68,7 @@ export function Composer({
     if (!disabled) {
       inputRef.current?.focus();
     }
-  }, [disabled]);
+  }, [disabled, focusRequest]);
 
   const maxMegabytes = Math.ceil(MAX_ATTACHMENT_BYTES / (1024 * 1024));
 

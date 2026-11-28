@@ -1,16 +1,30 @@
 import type { PresentedTurn } from "../lib/presentation.js";
 import { ActivityRow, AssistantMessage, Message } from "./Message.js";
+import { QuestionCard } from "./QuestionCard.js";
 
 export function Turn({
   turn,
   hasOrb,
   isCompact,
+  onAnswer,
+  onOther,
+  answerDisabled,
 }: {
   turn: PresentedTurn;
   hasOrb: boolean;
   isCompact: boolean;
+  onAnswer: (messageId: string, option: string) => void;
+  onOther: () => void;
+  answerDisabled: boolean;
 }) {
-  const lastBlockIndex = turn.blocks.length - 1;
+  // Keep the orb with the assistant's first words in the turn, so narration
+  // before a tool call does not push it down to the activity row. Turns with
+  // no text (a bare tool or question) fall back to the last block.
+  const firstTextIndex = turn.blocks.findIndex(
+    (block) => block.kind === "text",
+  );
+  const orbBlockIndex =
+    firstTextIndex === -1 ? turn.blocks.length - 1 : firstTextIndex;
 
   return (
     <div className="turn" data-turn-status={turn.status}>
@@ -25,7 +39,7 @@ export function Turn({
         />
       ) : null}
       {turn.blocks.map((block, index) => {
-        const blockHasOrb = hasOrb && index === lastBlockIndex;
+        const blockHasOrb = hasOrb && index === orbBlockIndex;
 
         switch (block.kind) {
           case "text":
@@ -48,6 +62,21 @@ export function Turn({
                 active={block.active}
                 hasOrb={blockHasOrb}
                 isCompact={isCompact}
+              />
+            );
+          case "question":
+            return (
+              <QuestionCard
+                key={block.id}
+                text={block.text}
+                options={block.options}
+                selected={block.selected}
+                answered={block.answered}
+                disabled={answerDisabled}
+                hasOrb={blockHasOrb}
+                isCompact={isCompact}
+                onSelect={(option) => onAnswer(block.id, option)}
+                onOther={onOther}
               />
             );
           case "error":
