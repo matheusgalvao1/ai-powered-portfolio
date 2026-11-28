@@ -29,14 +29,13 @@ import {
   upsertIndex,
   type ConversationSummary,
 } from "../lib/conversationStore.js";
+import {
+  revealedCharacterCount,
+  TYPEWRITER_CHARACTER_DELAY_MS,
+} from "../lib/typewriter.js";
 
 const UNAVAILABLE_MESSAGE =
   "The chatbot is temporarily unavailable. Please try again.";
-const STREAM_CHARACTER_DELAY_MS = 4;
-
-function wait(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
 
 const WELCOME_MESSAGE =
   "Hi! I'm Matheus's portfolio assistant. Ask me about his experience, " +
@@ -76,19 +75,22 @@ export function useChat() {
       return;
     }
 
-    let characterIndex = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const startedAt = performance.now();
 
-    const typeNextCharacter = () => {
-      characterIndex += 1;
-      const complete = characterIndex >= WELCOME_MESSAGE.length;
+    const reveal = () => {
+      const revealed = revealedCharacterCount(
+        performance.now() - startedAt,
+        WELCOME_MESSAGE.length,
+      );
+      const complete = revealed >= WELCOME_MESSAGE.length;
 
       setMessages((prev) =>
         prev.map((message) =>
           message.id === "welcome"
             ? {
                 ...message,
-                text: WELCOME_MESSAGE.slice(0, characterIndex),
+                text: WELCOME_MESSAGE.slice(0, revealed),
                 status: complete ? "done" : "streaming",
               }
             : message,
@@ -96,11 +98,11 @@ export function useChat() {
       );
 
       if (!complete) {
-        timer = setTimeout(typeNextCharacter, 15);
+        timer = setTimeout(reveal, TYPEWRITER_CHARACTER_DELAY_MS);
       }
     };
 
-    timer = setTimeout(typeNextCharacter, 15);
+    timer = setTimeout(reveal, TYPEWRITER_CHARACTER_DELAY_MS);
     return () => {
       if (timer !== undefined) {
         clearTimeout(timer);
@@ -239,12 +241,12 @@ export function useChat() {
                 sessionIdRef.current = event.sessionId;
                 break;
               case "token":
-                for (const character of event.value) {
-                  setMessages((prev) =>
-                    appendToken(prev, turnId, event.messageId, character),
-                  );
-                  await wait(STREAM_CHARACTER_DELAY_MS);
-                }
+                // Apply the delta whole: the read loop must never wait on a
+                // render timer, or a hidden (timer-throttled) tab falls
+                // behind the server and replays the backlog on return.
+                setMessages((prev) =>
+                  appendToken(prev, turnId, event.messageId, event.value),
+                );
                 break;
               case "message_end":
                 setMessages((prev) => applyMessageEnd(prev, turnId, event));
