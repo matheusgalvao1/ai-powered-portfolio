@@ -224,6 +224,7 @@ export function createOpenAICompatibleStep(
     let text = "";
     let stopReason: StopReason | undefined;
     let thinking = false;
+    let contentStarted = false;
     let streamDone = false;
     const usage: StepUsage = { inputTokens: 0, outputTokens: 0 };
 
@@ -267,12 +268,21 @@ export function createOpenAICompatibleStep(
 
       const toolCallDeltas = delta.tool_calls ?? [];
       const reasoning = hasReasoning(delta);
-      if (reasoning && !thinking) {
+      // Providers can interleave reasoning deltas with empty content chunks.
+      // Only non-empty content means the model has started writing the
+      // answer, so empty chunks must not repeatedly close and reopen the
+      // thinking indicator.
+      const hasContentDelta =
+        typeof delta.content === "string" && delta.content.length > 0;
+      if (hasContentDelta) {
+        contentStarted = true;
+      }
+
+      if (reasoning && !contentStarted && !thinking) {
         thinking = true;
         onThinking("started");
       }
 
-      const hasContentDelta = typeof delta.content === "string";
       if (thinking && (hasContentDelta || toolCallDeltas.length > 0)) {
         thinking = false;
         onThinking("stopped");

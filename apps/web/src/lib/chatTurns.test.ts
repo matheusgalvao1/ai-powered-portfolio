@@ -96,6 +96,30 @@ describe("activity parts", () => {
     });
   });
 
+  it("coalesces repeated thinking toggles into one row", () => {
+    let messages: UiMessage[] = [userMessage("t1")];
+    for (let index = 0; index < 8; index += 1) {
+      messages = applyThinking(messages, "t1", "started");
+      messages = applyThinking(messages, "t1", "stopped");
+    }
+
+    const thinking = messages.filter((message) => message.kind === "thinking");
+    expect(thinking).toHaveLength(1);
+    expect(thinking[0]?.status).toBe("done");
+  });
+
+  it("starts a new thinking row after a text part", () => {
+    let messages: UiMessage[] = [userMessage("t1")];
+    messages = applyThinking(messages, "t1", "started");
+    messages = applyThinking(messages, "t1", "stopped");
+    messages = appendToken(messages, "t1", "m1", "Narration.");
+    messages = applyThinking(messages, "t1", "started");
+
+    expect(messages.filter((message) => message.kind === "thinking")).toHaveLength(
+      2,
+    );
+  });
+
   it("matches tool completion by call id, not just name", () => {
     let messages: UiMessage[] = [userMessage("t1")];
     messages = applyTool(messages, "t1", {

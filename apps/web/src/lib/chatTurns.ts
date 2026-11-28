@@ -148,6 +148,19 @@ export function applyThinking(
   status: "started" | "stopped",
 ): UiMessage[] {
   if (status === "started") {
+    // Coalesce consecutive thinking events into one row. Providers sometimes
+    // toggle reasoning between empty content chunks; each toggle must not add
+    // another "Thinking" line.
+    const lastIndex = messages.length - 1;
+    const last = messages[lastIndex];
+    if (last && last.turnId === turnId && last.kind === "thinking") {
+      return messages.map((message, messageIndex) =>
+        messageIndex === lastIndex
+          ? { ...message, status: "streaming" }
+          : message,
+      );
+    }
+
     return [
       ...messages,
       {
