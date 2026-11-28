@@ -184,6 +184,23 @@ describe("createChatService", () => {
     expect(harness.events.some((event) => event.type === "error")).toBe(true);
   });
 
+  it("stores a failure marker when the agent rejects the response", async () => {
+    const state = completeState();
+    state.status = "failed";
+    const harness = makeService(state);
+
+    await harness.service.streamChat(
+      { message: "hi", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    expect(await harness.store.loadRecentMessages(UUID)).toEqual([
+      { role: "user", content: "hi" },
+      { role: "assistant", content: FAILED_MARKER },
+    ]);
+    expect(harness.events.some((event) => event.type === "error")).toBe(true);
+  });
+
   it("records the attachment note in the stored question", async () => {
     const harness = makeService();
     await harness.service.streamChat(

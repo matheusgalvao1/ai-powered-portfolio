@@ -32,7 +32,17 @@ export type AgentMessage =
   | { role: "assistant"; content: string; tool_calls?: ToolCallPayload[] }
   | { role: "tool"; tool_call_id: string; name: string; content: string };
 
-export type AgentStatus = "running" | "complete" | "max_steps";
+export type AgentStatus = "running" | "complete" | "failed" | "max_steps";
+
+// Provider stop signals are normalized by each StepFn adapter before they
+// reach the loop, so the loop never branches on raw provider strings.
+export type StopReason =
+  | "stop"
+  | "tool_calls"
+  | "max_tokens"
+  | "content_filter"
+  | "refusal"
+  | "unknown";
 
 // Unified state: one object carries steps, status, the message array, and
 // the final answer. The loop is a reducer over this — state in, state out —
@@ -69,7 +79,8 @@ export type ToolUseRequest = {
 export type StepResult = {
   text: string;
   toolUses: ToolUseRequest[];
-  stopReason?: string | undefined;
+  // Optional so scripted fake steps can omit it; absent means "unknown".
+  stopReason?: StopReason | undefined;
   usage?: StepUsage | undefined;
 };
 

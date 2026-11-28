@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ToolSpec } from "@portfolio/tools";
-import { createOpenRouterStep, supportsNativePdfInput } from "./openrouter.js";
+import {
+  createOpenRouterStep,
+  normalizeStopReason,
+  supportsNativePdfInput,
+} from "./openrouter.js";
 
 const TOOL_SPEC: ToolSpec = {
   name: "test_tool",
@@ -267,5 +271,27 @@ describe("createOpenRouterStep", () => {
   it("identifies the explicitly PDF-capable OpenRouter model", () => {
     expect(supportsNativePdfInput("~openai/gpt-luna-latest")).toBe(true);
     expect(supportsNativePdfInput("deepseek/deepseek-v4-flash-0731")).toBe(false);
+  });
+});
+
+describe("normalizeStopReason", () => {
+  it("maps provider values onto the loop vocabulary", () => {
+    expect(normalizeStopReason("stop")).toBe("stop");
+    expect(normalizeStopReason("end_turn")).toBe("stop");
+    expect(normalizeStopReason("stop_sequence")).toBe("stop");
+    expect(normalizeStopReason("tool_calls")).toBe("tool_calls");
+    expect(normalizeStopReason("function_call")).toBe("tool_calls");
+    expect(normalizeStopReason("tool_use")).toBe("tool_calls");
+    expect(normalizeStopReason("length")).toBe("max_tokens");
+    expect(normalizeStopReason("max_tokens")).toBe("max_tokens");
+    expect(normalizeStopReason("content_filter")).toBe("content_filter");
+    expect(normalizeStopReason("safety")).toBe("content_filter");
+    expect(normalizeStopReason("refusal")).toBe("refusal");
+  });
+
+  it("treats missing and unknown reasons as unknown", () => {
+    expect(normalizeStopReason(undefined)).toBe("unknown");
+    expect(normalizeStopReason(null)).toBe("unknown");
+    expect(normalizeStopReason("insufficient_system_resource")).toBe("unknown");
   });
 });
