@@ -127,8 +127,118 @@ describe("runAgentLoop", () => {
     });
 
     expect(events.filter((event) => event.type === "tool")).toEqual([
-      { type: "tool", name: "test_tool", status: "started" },
-      { type: "tool", name: "test_tool", status: "completed" },
+      { type: "tool", name: "test_tool", status: "started", toolCallId: "t1" },
+      { type: "tool", name: "test_tool", status: "completed", toolCallId: "t1" },
+    ]);
+  });
+
+  it("labels each assistant message and marks only the final one", async () => {
+    const { deps, events } = makeDeps([
+      { text: "Let me check that.", toolUses: [toolCall("t1")] },
+      { text: "Done.", toolUses: [] },
+    ]);
+
+    const state = await runAgentLoop(
+      createInitialState("Q?", []),
+      deps,
+      emitInto(events),
+    );
+
+    const tokens = events.filter((event) => event.type === "token");
+    const boundaries = events.filter((event) => event.type === "message_end");
+    expect(tokens).toHaveLength(2);
+    expect(boundaries).toHaveLength(2);
+    expect(new Set(tokens.map((event) => event.messageId)).size).toBe(2);
+    expect(boundaries).toEqual([
+      { type: "message_end", messageId: expect.any(String), final: false },
+      { type: "message_end", messageId: expect.any(String), final: true },
+    ]);
+    expect(state.assistantMessages).toEqual([
+      { id: expect.any(String), content: "Let me check that.", final: false },
+      { id: expect.any(String), content: "Done.", final: true },
+    ]);
+  });
+
+  it("does not create an assistant text part for a tool-only step", async () => {
+    const { deps } = makeDeps([
+      { text: "", toolUses: [toolCall("t1")] },
+      { text: "Done.", toolUses: [] },
+    ]);
+
+    const state = await runAgentLoop(createInitialState("Q?", []), deps, () => {});
+
+    expect(state.assistantMessages).toEqual([
+      { id: expect.any(String), content: "Done.", final: true },
+    ]);
+  });
+
+  it("preserves assistant message order across multiple tool cycles", async () => {
+    const { deps } = makeDeps([
+      { text: "First narration.", toolUses: [toolCall("t1")] },
+      { text: "Second narration.", toolUses: [toolCall("t2")] },
+      { text: "Final answer.", toolUses: [] },
+    ]);
+
+    const state = await runAgentLoop(createInitialState("Q?", []), deps, () => {});
+
+    expect(state.assistantMessages.map((part) => part.content)).toEqual([
+      "First narration.",
+      "Second narration.",
+      "Final answer.",
+    ]);
+    expect(state.assistantMessages.map((part) => part.final)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it("does not store a whitespace-only retry response", async () => {
+    const { deps } = makeDeps([
+      { text: "   ", toolUses: [] },
+      { text: "Answer.", toolUses: [] },
+    ]);
+
+    const state = await runAgentLoop(createInitialState("Q?", []), deps, () => {});
+
+    expect(state.assistantMessages).toHaveLength(1);
+    expect(state.assistantMessages[0]).toMatchObject({
+      content: "Answer.",
+      final: true,
+    });
+  });
+
+  it("marks a final message truncated when max_tokens cuts it", async () => {
+    const { deps, events } = makeDeps([
+      { text: "Cut off", toolUses: [], stopReason: "max_tokens" },
+    ]);
+
+    await runAgentLoop(createInitialState("Q?", []), deps, emitInto(events));
+
+    expect(
+      events.find(
+        (event) => event.type === "message_end" && event.final,
+      ),
+    ).toMatchObject({ truncated: true });
+  });
+
+  it("merges adjacent assistant history rows for the model", async () => {
+    const { deps, calls } = makeDeps([{ text: "Answer.", toolUses: [] }]);
+
+    await runAgentLoop(
+      createInitialState("Follow-up?", [
+        { role: "user", content: "First question" },
+        { role: "assistant", content: "Narration." },
+        { role: "assistant", content: "First answer." },
+      ]),
+      deps,
+      () => {},
+    );
+
+    expect(calls[0]?.messages).toEqual([
+      { role: "user", content: "First question" },
+      { role: "assistant", content: "Narration.\n\nFirst answer." },
+      { role: "user", content: "Follow-up?" },
     ]);
   });
 

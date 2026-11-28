@@ -123,7 +123,17 @@ export function createChatService({
           return;
         }
 
-        await store.appendMessage(sessionId, "assistant", result.answer);
+        const assistantParts = result.assistantMessages.filter(
+          (part) => part.content.trim().length > 0,
+        );
+        if (assistantParts.length > 0) {
+          for (const part of assistantParts) {
+            await store.appendMessage(sessionId, "assistant", part.content);
+          }
+        } else {
+          // Defensive fallback for agents that only report `answer`.
+          await store.appendMessage(sessionId, "assistant", result.answer);
+        }
         emit({ type: "complete" });
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") {
