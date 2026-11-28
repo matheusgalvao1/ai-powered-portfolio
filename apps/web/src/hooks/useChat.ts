@@ -14,6 +14,7 @@ import {
   completeTurn,
   failTurn,
   interruptTurn,
+  pendingAssistantMessage,
   trimIncompleteTurn,
   welcomeMessage,
   type UiMessage,
@@ -172,7 +173,11 @@ export function useChat() {
         })),
       };
 
-      setMessages((prev) => [...prev, userMessage]);
+      setMessages((prev) => [
+        ...prev,
+        userMessage,
+        pendingAssistantMessage(turnId),
+      ]);
       setIsSending(true);
 
       let completed = false;

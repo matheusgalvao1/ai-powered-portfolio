@@ -8,6 +8,7 @@ import {
   failTurn,
   groupTurns,
   interruptTurn,
+  pendingAssistantMessage,
   trimIncompleteTurn,
   welcomeMessage,
   type UiMessage,
@@ -88,12 +89,39 @@ describe("activity parts", () => {
   it("opens and closes a thinking part in order", () => {
     let messages: UiMessage[] = [userMessage("t1")];
     messages = applyThinking(messages, "t1", "started");
-    messages = applyThinking(messages, "t1", "stopped");
-
     expect(messages[1]).toMatchObject({
       kind: "thinking",
-      status: "done",
+      status: "streaming",
     });
+
+    messages = applyThinking(messages, "t1", "stopped");
+    expect(messages).toHaveLength(1);
+  });
+
+  it("coalesces repeated thinking toggles into one transient row", () => {
+    let messages: UiMessage[] = [userMessage("t1")];
+    for (let index = 0; index < 8; index += 1) {
+      messages = applyThinking(messages, "t1", "started");
+      expect(messages.filter((message) => message.kind === "thinking")).toHaveLength(
+        1,
+      );
+      messages = applyThinking(messages, "t1", "stopped");
+      expect(messages.filter((message) => message.kind === "thinking")).toHaveLength(
+        0,
+      );
+    }
+  });
+
+  it("starts a new thinking row after a text part", () => {
+    let messages: UiMessage[] = [userMessage("t1")];
+    messages = applyThinking(messages, "t1", "started");
+    messages = applyThinking(messages, "t1", "stopped");
+    messages = appendToken(messages, "t1", "m1", "Narration.");
+    messages = applyThinking(messages, "t1", "started");
+
+    expect(messages.filter((message) => message.kind === "thinking")).toHaveLength(
+      1,
+    );
   });
 
   it("matches tool completion by call id, not just name", () => {
@@ -189,6 +217,42 @@ describe("trimIncompleteTurn", () => {
     const welcome = welcomeMessage();
     const next = trimIncompleteTurn([welcome]);
     expect(next).toEqual([welcome]);
+  });
+});
+
+describe("pendingAssistantMessage", () => {
+  it("keeps the turn streaming before the first event arrives", () => {
+    const messages = [
+      userMessage("t1"),
+      pendingAssistantMessage("t1"),
+    ];
+
+    expect(groupTurns(messages)[0]?.status).toBe("streaming");
+  });
+
+  it("is removed when the turn completes", () => {
+    const messages = [
+      userMessage("t1"),
+      pendingAssistantMessage("t1"),
+      textMessage("t1", "m1", "Answer.", "streaming", false),
+    ];
+
+    const next = completeTurn(messages, "t1");
+
+    expect(next.some((message) => message.id.endsWith(":pending"))).toBe(false);
+    expect(next.find((message) => message.text === "Answer.")).toMatchObject({
+      final: true,
+      status: "done",
+    });
+  });
+
+  it("drops the turn on restore if it never finished", () => {
+    const messages = [
+      userMessage("t1"),
+      pendingAssistantMessage("t1"),
+    ];
+
+    expect(trimIncompleteTurn(messages)).toEqual([]);
   });
 });
 

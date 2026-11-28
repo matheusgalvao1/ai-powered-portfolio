@@ -1,14 +1,33 @@
 import { ThinkingOrb } from "thinking-orbs";
-import type { OrbSize } from "thinking-orbs";
+import type { OrbSize, OrbState } from "thinking-orbs";
 import type { UiMessage } from "../lib/chatTurns.js";
 import { MarkdownMessage } from "./MarkdownMessage.js";
+
+// One shape, different motion: the orb stays at the same size and position
+// while these states communicate what the assistant is doing.
+export function assistantOrbState(
+  status: UiMessage["status"],
+  final: boolean,
+): OrbState {
+  // No model/tool event has arrived yet, so the turn is still idle.
+  if (status === "pending") {
+    return "connecting";
+  }
+  // The client does not learn whether a text was the final answer until the
+  // model call ends, so streaming text is provisionally treated as the answer
+  // and keeps the calmer connecting motion.
+  if (status === "streaming" || final) {
+    return "connecting";
+  }
+  return "solving";
+}
 
 function ActivityIndicator({
   state,
   size,
   showOrb,
 }: {
-  state: "connecting" | "solving";
+  state: OrbState;
   size: OrbSize;
   showOrb: boolean;
 }) {
@@ -24,21 +43,21 @@ function ActivityIndicator({
 export function AssistantMessage({
   text,
   status,
+  final,
   hasOrb,
   isCompact,
 }: {
   text: string;
   status: UiMessage["status"];
+  final: boolean;
   hasOrb: boolean;
   isCompact: boolean;
 }) {
-  const busy = status === "pending" || status === "streaming";
-
   return (
     <div className={`message assistant${hasOrb ? " last" : ""}`}>
       {hasOrb ? (
         <ActivityIndicator
-          state={busy ? "solving" : "connecting"}
+          state={assistantOrbState(status, final)}
           size={64}
           showOrb={!isCompact}
         />
@@ -50,26 +69,81 @@ export function AssistantMessage({
   );
 }
 
+function CheckIcon() {
+  return (
+    <svg
+      className="message-activity-check"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="m3.5 8.5 3 3 6-7"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ToolIcon() {
+  return (
+    <svg
+      className="message-activity-tool"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M10.6 2.4a3.1 3.1 0 0 0-3.9 3.9l-4.1 4.1a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l4.1-4.1a3.1 3.1 0 0 0 3.9-3.9l-2 2-1.6-1.6 2-2Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function ActivityRow({
+  activity,
   label,
   active,
   hasOrb,
+  isCompact,
 }: {
+  activity: "thinking" | "tool";
   label: string;
   active: boolean;
   hasOrb: boolean;
+  isCompact: boolean;
 }) {
+  const showOrb = hasOrb && !isCompact;
+
   return (
     <div
       className={`message-activity-row${active ? " active" : ""}${
         hasOrb ? " last" : ""
-      }`}
+      }${showOrb ? " with-orb" : ""}`}
       aria-label={`${label}, ${active ? "in progress" : "completed"}`}
     >
-      <span
-        className={`message-activity-dot${active ? " active" : ""}`}
-        aria-hidden="true"
-      />
+      {showOrb ? (
+        <span className="message-activity" aria-hidden="true">
+          <ThinkingOrb
+            state={active ? "solving" : "connecting"}
+            size={64}
+            aria-label={label}
+          />
+        </span>
+      ) : null}
+      {activity === "tool" ? (
+        active ? (
+          <ToolIcon />
+        ) : (
+          <CheckIcon />
+        )
+      ) : null}
       <span className="message-activity-label">{label}</span>
     </div>
   );

@@ -19,6 +19,7 @@ export function Turn({
         <AssistantMessage
           text=""
           status="pending"
+          final={false}
           hasOrb
           isCompact={isCompact}
         />
@@ -33,6 +34,7 @@ export function Turn({
                 key={block.id}
                 text={block.text}
                 status={block.streaming ? "streaming" : "done"}
+                final={block.final}
                 hasOrb={blockHasOrb}
                 isCompact={isCompact}
               />
@@ -41,9 +43,11 @@ export function Turn({
             return (
               <ActivityRow
                 key={block.id}
+                activity={block.activity}
                 label={block.label}
                 active={block.active}
                 hasOrb={blockHasOrb}
+                isCompact={isCompact}
               />
             );
           case "error":

@@ -621,29 +621,17 @@ body {
   line-height: 1.2;
 }
 
-.message-activity-dot {
-  width: 6px;
-  height: 6px;
+.message-activity-tool,
+.message-activity-check {
+  width: 12px;
+  height: 12px;
   flex-shrink: 0;
-  border-radius: 999px;
-  background: var(--text-faint);
+  color: var(--text-faint);
 }
 
-.message-activity-dot.active {
-  background: var(--text-muted);
-  animation: activity-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes activity-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: scale(0.85);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1);
-  }
+.message-activity-row.with-orb {
+  position: relative;
+  min-height: 64px;
 }
 
 .composer {
@@ -823,7 +811,6 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .message,
-  .message-activity-dot.active,
   .messages-viewport::before,
   .messages-viewport::after,
   .sidebar-backdrop {
@@ -857,6 +844,15 @@ body {
     flex-direction: row;
     align-items: center;
     margin: 0 0 0.35rem;
+  }
+
+  .turn {
+    gap: 0.625rem;
+  }
+
+  .message-activity-row {
+    font-size: 0.78rem;
+    overflow-wrap: anywhere;
   }
 
   .message.assistant.last {

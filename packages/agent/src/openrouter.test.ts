@@ -80,6 +80,38 @@ describe("createOpenRouterStep", () => {
     ]);
   });
 
+  it("keeps one thinking block across interleaved reasoning and empty content", async () => {
+    const fetchMock = vi.fn(async () =>
+      responseFor(
+        chunk({ choices: [{ delta: { reasoning: "first" } }] }) +
+          chunk({ choices: [{ delta: { content: "" } }] }) +
+          chunk({ choices: [{ delta: { reasoning: "second" } }] }) +
+          chunk({ choices: [{ delta: { content: "Answer" } }] }) +
+          chunk({ choices: [{ delta: { reasoning: "third" } }] }) +
+          chunk({ choices: [{ delta: { content: " continues" } }] }) +
+          "data: [DONE]\n\n",
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const thinking: string[] = [];
+    const step = createOpenRouterStep({
+      apiKey: "test-key",
+      modelId: "z-ai/glm-5",
+      systemPrompt: "Be helpful.",
+      toolSpecs: [],
+    });
+
+    const result = await step({
+      messages: [{ role: "user", content: "Question" }],
+      onToken: () => {},
+      onThinking: (status) => thinking.push(status),
+    });
+
+    expect(thinking).toEqual(["started", "stopped"]);
+    expect(result.text).toBe("Answer continues");
+  });
+
   it("assembles streamed tool-call arguments", async () => {
     const fetchMock = vi.fn(async () =>
       responseFor(

@@ -65,6 +65,15 @@ pnpm start:web    # web client only
 
 Open `http://localhost:3000` and chat.
 
+## Chat presentation
+
+The transcript renders each assistant turn as an ordered timeline by default:
+narration, thinking/tool activity, and the final answer stay in sequence. For
+the compact one-line status presentation, build with
+`VITE_TURN_PRESENTATION=status`, or append `?presentation=status` to the page
+URL locally. Both modes read the same stored transcript, so switching does not
+rewrite conversations.
+
 ## Other commands
 
 ```bash

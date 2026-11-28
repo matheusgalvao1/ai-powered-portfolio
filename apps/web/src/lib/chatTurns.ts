@@ -57,6 +57,22 @@ export function welcomeMessage(): UiMessage {
   };
 }
 
+// A lightweight placeholder created when a message is sent, so the turn is
+// immediately "streaming" and the orb has somewhere to render while the
+// first model/tool event is still in flight. It is empty, hidden by the
+// presentation layer, and removed on completion.
+export function pendingAssistantMessage(turnId: string): UiMessage {
+  return {
+    id: `${turnId}:pending`,
+    turnId,
+    role: "assistant",
+    kind: "text",
+    text: "",
+    status: "pending",
+    final: false,
+  };
+}
+
 export function isWelcomeTurnId(turnId: string): boolean {
   return turnId === WELCOME_ID;
 }
@@ -148,6 +164,19 @@ export function applyThinking(
   status: "started" | "stopped",
 ): UiMessage[] {
   if (status === "started") {
+    // Coalesce consecutive thinking events into one row. Providers sometimes
+    // toggle reasoning between empty content chunks; each toggle must not add
+    // another "Thinking" line.
+    const lastIndex = messages.length - 1;
+    const last = messages[lastIndex];
+    if (last && last.turnId === turnId && last.kind === "thinking") {
+      return messages.map((message, messageIndex) =>
+        messageIndex === lastIndex
+          ? { ...message, status: "streaming" }
+          : message,
+      );
+    }
+
     return [
       ...messages,
       {
@@ -170,9 +199,9 @@ export function applyThinking(
   if (index === -1) {
     return messages;
   }
-  return messages.map((message, messageIndex) =>
-    messageIndex === index ? { ...message, status: "done" } : message,
-  );
+  // Thinking is transient: once the model stops reasoning, drop the row
+  // instead of leaving a completed "Thinking" line in the transcript.
+  return messages.filter((_, messageIndex) => messageIndex !== index);
 }
 
 export function applyTool(
@@ -228,10 +257,25 @@ export function applyTool(
 }
 
 export function completeTurn(messages: UiMessage[], turnId: string): UiMessage[] {
+  // Older APIs do not send message_end, so completion is also the fallback
+  // signal that the last non-empty text was the answer.
+  const lastTextIndex = messages.findLastIndex(
+    (message) =>
+      message.turnId === turnId &&
+      message.kind === "text" &&
+      message.text.trim().length > 0,
+  );
+
   return messages
-    .map((message): UiMessage =>
+    .map((message, index): UiMessage =>
       message.turnId === turnId
-        ? { ...message, status: message.status === "error" ? "error" : "done" }
+        ? {
+            ...message,
+            status: message.status === "error" ? "error" : "done",
+            ...(index === lastTextIndex && message.kind === "text"
+              ? { final: true }
+              : {}),
+          }
         : message,
     )
     .filter(

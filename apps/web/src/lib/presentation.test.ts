@@ -82,6 +82,54 @@ describe("presentTurn timeline", () => {
       final: true,
     });
   });
+
+  it("hides completed thinking but keeps completed tools", () => {
+    const turn = turnFrom([
+      userMessage("t1"),
+      {
+        id: "think-1",
+        turnId: "t1",
+        role: "assistant",
+        kind: "thinking",
+        text: "",
+        status: "done",
+      },
+      toolPart("t1", "call_1", "get_contact_information", "done"),
+      textPart("t1", "m2", "Answer.", "done", true),
+    ]);
+
+    const view = presentTurn(turn, "timeline");
+
+    expect(view.blocks.map((block) => block.kind)).toEqual([
+      "activity",
+      "text",
+    ]);
+    expect(view.blocks[0]).toMatchObject({
+      label: "Looking up contact info",
+    });
+  });
+
+  it("labels active thinking as Thinking...", () => {
+    const turn = turnFrom([
+      userMessage("t1"),
+      {
+        id: "think-1",
+        turnId: "t1",
+        role: "assistant",
+        kind: "thinking",
+        text: "",
+        status: "streaming",
+      },
+    ]);
+
+    const view = presentTurn(turn, "timeline");
+
+    expect(view.blocks[0]).toMatchObject({
+      kind: "activity",
+      label: "Thinking...",
+      active: true,
+    });
+  });
 });
 
 describe("presentTurn status", () => {
