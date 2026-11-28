@@ -110,10 +110,10 @@ export function createChatService({
         }
 
         if (result.status !== "complete") {
-          // Iteration cap hit: a safe fallback error, never a half answer
-          // presented as final (PRD 9.10).
+          // Iteration cap or a rejected response: a safe fallback error, never
+          // a half answer presented as final (PRD 9.10).
           console.error(
-            `[chat] agent hit the iteration cap (status=${result.status}, requestId=${requestId})`,
+            `[chat] agent did not complete (status=${result.status}, requestId=${requestId})`,
           );
           await store.appendMessage(sessionId, "assistant", FAILED_MARKER);
           emit({

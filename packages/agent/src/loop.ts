@@ -105,6 +105,36 @@ export async function runAgentLoop(
       state.usage.outputTokens += response.usage.outputTokens;
     }
 
+    const stopReason = response.stopReason ?? "unknown";
+
+    // A provider-side block or refusal is never a usable answer, even when it
+    // arrives with text.
+    if (stopReason === "content_filter" || stopReason === "refusal") {
+      console.warn(
+        `[agent] response blocked (stopReason=${stopReason}) at step ${state.steps}`,
+      );
+      state.status = "failed";
+      return state;
+    }
+
+    // Some routes report a tool request but the stream contains no parseable
+    // calls. Treating the text as final would silently drop the action.
+    if (stopReason === "tool_calls" && response.toolUses.length === 0) {
+      console.warn(
+        `[agent] tool_calls stop reason without parsed calls at step ${state.steps}`,
+      );
+      state.status = "failed";
+      return state;
+    }
+
+    // Truncated tool arguments are incomplete by definition; executing them
+    // would run a tool with invented input.
+    if (response.toolUses.length > 0 && stopReason === "max_tokens") {
+      console.warn(`[agent] tool call truncated at max_tokens at step ${state.steps}`);
+      state.status = "failed";
+      return state;
+    }
+
     if (response.toolUses.length === 0) {
       if (response.text.trim().length === 0) {
         // An empty response streams nothing the user could keep. Retry once

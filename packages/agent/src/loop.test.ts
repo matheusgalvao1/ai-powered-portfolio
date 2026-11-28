@@ -214,6 +214,79 @@ describe("runAgentLoop", () => {
     expect(state.answer).toBe("");
   });
 
+  it("fails the turn when the provider blocks or refuses the response", async () => {
+    for (const stopReason of ["content_filter", "refusal"] as const) {
+      const { deps, events } = makeDeps([
+        { text: "I cannot help with that.", toolUses: [], stopReason },
+      ]);
+
+      const state = await runAgentLoop(
+        createInitialState("Q?", []),
+        deps,
+        emitInto(events),
+      );
+
+      expect(state.status).toBe("failed");
+      expect(state.answer).toBe("");
+      expect(events.filter((event) => event.type === "token")).toHaveLength(1);
+    }
+  });
+
+  it("fails when the provider reports tool calls but none are parseable", async () => {
+    const { deps } = makeDeps([
+      { text: "Let me check that.", toolUses: [], stopReason: "tool_calls" },
+    ]);
+
+    const state = await runAgentLoop(createInitialState("Q?", []), deps, () => {});
+
+    expect(state.status).toBe("failed");
+    expect(state.answer).toBe("");
+  });
+
+  it("does not execute a tool call truncated by max_tokens", async () => {
+    const { deps, events } = makeDeps([
+      {
+        text: "Checking.",
+        toolUses: [toolCall("t1")],
+        stopReason: "max_tokens",
+      },
+    ]);
+
+    const state = await runAgentLoop(createInitialState("Q?", []), deps, emitInto(events));
+
+    expect(state.status).toBe("failed");
+    expect(state.toolCallsUsed).toBe(0);
+    expect(events.some((event) => event.type === "tool")).toBe(false);
+  });
+
+  it("executes tools when the stop reason says stop but calls are present", async () => {
+    const { deps } = makeDeps([
+      {
+        text: "Let me check that.",
+        toolUses: [toolCall("t1")],
+        stopReason: "stop",
+      },
+      { text: "Done.", toolUses: [], stopReason: "stop" },
+    ]);
+
+    const state = await runAgentLoop(createInitialState("Q?", []), deps, () => {});
+
+    expect(state.status).toBe("complete");
+    expect(state.toolCallsUsed).toBe(1);
+    expect(state.answer).toBe("Done.");
+  });
+
+  it("treats an unknown stop reason with text as complete", async () => {
+    const { deps } = makeDeps([
+      { text: "Answer.", toolUses: [], stopReason: "unknown" },
+    ]);
+
+    const state = await runAgentLoop(createInitialState("Q?", []), deps, () => {});
+
+    expect(state.status).toBe("complete");
+    expect(state.answer).toBe("Answer.");
+  });
+
   it("maps prior conversation into native messages with the user request last", async () => {
     const { deps, calls } = makeDeps([
       { text: "Answer.", toolUses: [] },

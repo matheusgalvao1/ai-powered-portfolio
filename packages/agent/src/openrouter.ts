@@ -1,5 +1,11 @@
 import type { ToolSpec } from "@portfolio/tools";
-import type { AgentMessage, StepFn, StepUsage, ToolUseRequest } from "./types.js";
+import type {
+  AgentMessage,
+  StepFn,
+  StepUsage,
+  StopReason,
+  ToolUseRequest,
+} from "./types.js";
 
 const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 // Native file processing is enabled only for the model whose OpenRouter route
@@ -69,8 +75,31 @@ function parseChunk(payload: string): OpenRouterChunk | null {
   }
 }
 
-function normalizeStopReason(reason: string): string {
-  return reason === "length" ? "max_tokens" : reason;
+// Normalize the provider's stop signal into the small vocabulary the loop
+// understands. Unknown values fall back to "unknown" so a new provider reason
+// can never be mistaken for a blocked or tool-using response.
+export function normalizeStopReason(reason: string | null | undefined): StopReason {
+  switch (reason) {
+    case "stop":
+    case "end_turn":
+    case "stop_sequence":
+      return "stop";
+    case "tool_calls":
+    case "function_call":
+    case "tool_use":
+      return "tool_calls";
+    case "length":
+    case "max_tokens":
+      return "max_tokens";
+    case "content_filter":
+    case "safety":
+    case "prohibited_content":
+      return "content_filter";
+    case "refusal":
+      return "refusal";
+    default:
+      return "unknown";
+  }
 }
 
 function hasReasoning(delta: NonNullable<OpenRouterChunk["choices"]>[number]["delta"]): boolean {
@@ -185,7 +214,7 @@ export function createOpenRouterStep(options: OpenRouterOptions): StepFn {
     const pendingToolUses = new Map<number, PendingToolUse>();
     let buffer = "";
     let text = "";
-    let stopReason: string | undefined;
+    let stopReason: StopReason | undefined;
     let thinking = false;
     let streamDone = false;
     const usage: StepUsage = { inputTokens: 0, outputTokens: 0 };
@@ -304,6 +333,6 @@ export function createOpenRouterStep(options: OpenRouterOptions): StepFn {
         input: parseToolInput(pending.inputJson),
       }));
 
-    return { text, toolUses, stopReason, usage };
+    return { text, toolUses, stopReason: stopReason ?? "unknown", usage };
   };
 }
