@@ -16,7 +16,7 @@ import {
   createUrgentContactState,
   type PortfolioProject,
 } from "@portfolio/tools";
-import { contactConfig } from "@portfolio/config";
+import { contactConfig, hasContactInformation } from "@portfolio/config";
 import type { ConversationMessage } from "@portfolio/shared";
 import { createUrgentContactNotifier } from "./notifier.js";
 
@@ -61,7 +61,9 @@ export type PortfolioAgent = {
 
 export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioAgent {
   const baseTools = [
-    createGetContactInformationTool(contactConfig),
+    ...(hasContactInformation(contactConfig)
+      ? [createGetContactInformationTool(contactConfig)]
+      : []),
     createAskUserTool(),
     ...(options.projects ? [createListProjectsTool(options.projects)] : []),
   ];

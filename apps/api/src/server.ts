@@ -25,9 +25,11 @@ import {
   agentConfig,
   budgetConfig,
   contactConfig,
+  hasContactInformation,
   modelConfig,
   serverConfig,
   contextConfig,
+  telegramConfig,
   validateContextConfig,
 } from "@portfolio/config";
 
@@ -37,10 +39,17 @@ const repoRootDir = join(apiDir, "../..");
 const knowledgeBase = readFileSync(join(repoRootDir, "knowledge/knowledge-base.md"), "utf8");
 const projects = loadPortfolioProjects(join(repoRootDir, "knowledge/portfolio.json"));
 
+const includesContact = hasContactInformation(contactConfig);
+const includesUrgentContact = Boolean(
+  telegramConfig.botToken && telegramConfig.chatId,
+);
+
 const systemPrompt = buildSystemPrompt({
   systemPromptPath: join(apiDir, "prompts/system.md"),
   knowledgeBase,
+  includesContact,
   includesProjects: projects !== undefined,
+  includesUrgentContact,
 });
 const summarizerPrompt = readFileSync(
   join(apiDir, "prompts/summarizer.md"),
