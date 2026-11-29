@@ -12,6 +12,7 @@ export function createGetContactInformationTool(contact: {
   return {
     name: "get_contact_information",
     description: "Return the owner's public contact information (email, LinkedIn, GitHub).",
+    uiLabel: "Looking up contact info",
     inputSchema: z.object({}),
     execute: () => {
       const configured = Object.values(contact).some(

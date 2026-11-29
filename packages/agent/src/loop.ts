@@ -306,6 +306,7 @@ export async function runAgentLoop(
       // A terminal tool ends the turn on success, so its lifecycle is not
       // shown as tool activity — the question card replaces it.
       const terminal = deps.tools.terminalOf(call.name);
+      const uiLabel = deps.tools.labelOf(call.name);
 
       if (!terminal) {
         emit({
@@ -313,6 +314,7 @@ export async function runAgentLoop(
           name: call.name,
           status: "started",
           toolCallId: call.toolUseId,
+          ...(uiLabel ? { label: uiLabel } : {}),
         });
       }
 
@@ -345,6 +347,7 @@ export async function runAgentLoop(
           name: call.name,
           status: "completed",
           toolCallId: call.toolUseId,
+          ...(uiLabel ? { label: uiLabel } : {}),
         });
       }
     }

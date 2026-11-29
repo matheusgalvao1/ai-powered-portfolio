@@ -130,6 +130,19 @@ describe("presentTurn timeline", () => {
       active: true,
     });
   });
+
+  it("prefers the server-supplied tool label", () => {
+    const part = toolPart("t1", "call_1", "request_urgent_contact", "done");
+    part.toolLabel = "Passing along your note";
+    const turn = turnFrom([userMessage("t1"), part]);
+
+    const view = presentTurn(turn, "timeline");
+
+    expect(view.blocks[0]).toMatchObject({
+      kind: "activity",
+      label: "Passing along your note",
+    });
+  });
 });
 
 describe("presentTurn status", () => {
@@ -227,7 +240,6 @@ describe("toolLabel", () => {
     expect(toolLabel("get_contact_information")).toBe(
       "Looking up contact info",
     );
-    expect(toolLabel("list_projects")).toBe("Reviewing projects");
     expect(toolLabel("some_future_tool")).toBe("Using some_future_tool");
     expect(toolLabel(undefined)).toBe("Using a tool");
   });

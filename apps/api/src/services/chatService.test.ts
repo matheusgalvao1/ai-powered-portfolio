@@ -141,12 +141,14 @@ describe("createChatService", () => {
     const sent = harness.agentRun.mock.calls[0]?.[1] as {
       summary: string | null;
       messages: Array<{ content: string }>;
+      sessionId: string;
     };
     expect(sent.summary).toBeNull();
     expect(sent.messages).toEqual([
       { role: "user", content: "earlier question" },
       { role: "assistant", content: "earlier answer" },
     ]);
+    expect(sent.sessionId).toBe(UUID);
     expect(harness.agentRun.mock.calls[0]?.[0]).toBe("follow-up");
   });
 

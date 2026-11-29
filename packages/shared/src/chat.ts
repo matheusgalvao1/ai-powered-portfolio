@@ -113,12 +113,14 @@ export const ChatStreamEventSchema = z.discriminatedUnion("type", [
     final: z.boolean(),
     truncated: z.boolean().optional(),
   }),
-  // Tool activity carries the name and lifecycle only — never arguments or
-  // results, by design.
+  // Tool activity carries the name, lifecycle, and a short display label —
+  // never arguments or results, by design.
   z.object({
     type: z.literal("tool"),
     name: z.string(),
     status: z.enum(["started", "completed"]),
+    // Optional so a new client still works against an older API.
+    label: z.string().min(1).optional(),
     toolCallId: z.string().min(1).optional(),
   }),
   // Signals that the model is reasoning, without the reasoning content

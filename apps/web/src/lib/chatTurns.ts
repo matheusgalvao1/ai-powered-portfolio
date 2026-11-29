@@ -40,6 +40,9 @@ export type UiMessage = {
   final?: boolean;
   toolCallId?: string;
   toolName?: string;
+  // Server-supplied activity label; falls back to the client map for older
+  // APIs that did not send one.
+  toolLabel?: string;
   question?: UiQuestion;
   attachments?: UiMessageAttachment[];
 };
@@ -255,6 +258,7 @@ export function applyTool(
         status: "streaming",
         toolCallId: event.toolCallId,
         toolName: event.name,
+        ...(event.label ? { toolLabel: event.label } : {}),
       },
     ];
   }
@@ -281,12 +285,19 @@ export function applyTool(
         status: "done",
         toolCallId: event.toolCallId,
         toolName: event.name,
+        ...(event.label ? { toolLabel: event.label } : {}),
       },
     ];
   }
 
   return messages.map((message, messageIndex) =>
-    messageIndex === index ? { ...message, status: "done" } : message,
+    messageIndex === index
+      ? {
+          ...message,
+          status: "done",
+          ...(event.label ? { toolLabel: event.label } : {}),
+        }
+      : message,
   );
 }
 

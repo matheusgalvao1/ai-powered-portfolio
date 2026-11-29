@@ -39,6 +39,7 @@ export function createAskUserTool(): RegisteredTool {
       "from those options. The interface always offers an Other row that focuses " +
       "the chat composer, so do not add one yourself. Calling it ends your turn; " +
       "the visitor's selection arrives as their next message.",
+    uiLabel: "Asking a question",
     inputSchema,
     terminal: "question",
     execute(rawInput) {

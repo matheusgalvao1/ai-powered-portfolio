@@ -15,7 +15,8 @@ packages/
   config/   Model/server/CORS/agent-limit configuration, read from env
   agent/    State-reducer agent loop: native multi-turn messages, plain-text
             termination, OpenRouter streaming step
-  tools/    Tool registry + contact, projects, and clarifying-question tools
+  tools/    Tool registry + contact, projects, clarifying-question, and
+            urgent-contact tools
 knowledge/
   knowledge-base.md        Generated locally from Notion — not committed (see below)
   notion-template.md       The expected Notion page structure for the sync — follow it
@@ -57,8 +58,33 @@ Fill in `.env`:
 | `MODEL_SUPPORTS_PDF` | API | Explicit native-PDF capability; defaults to GPT Luna only |
 | `NOTION_API_KEY` | Notion sync | Internal integration secret |
 | `NOTION_ROOT_PAGE_ID` | Notion sync | Root page containing the knowledge base |
+| `TELEGRAM_BOT_TOKEN` | API | Optional urgent-contact secret; tool disabled when unset |
+| `TELEGRAM_CHAT_ID` | API | Optional urgent-contact destination; keep private |
 
 `.env` is gitignored; both apps and scripts read it automatically, no manual `export` needed.
+
+## Urgent-contact notifications
+
+A visitor can ask the assistant to pass along a short note to the owner.
+The tool (`request_urgent_contact`) is registered only when both
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set; otherwise it does not
+exist as far as the model is concerned.
+
+One-time setup:
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
+2. Send the bot `/start` from the owner's account. A bot cannot message a user
+   who has never messaged it first.
+3. Read the chat id from `https://api.telegram.org/bot<token>/getUpdates`
+   (`message.chat.id`) and set both variables.
+
+The model sees a generic contact tool: its name, description, and input schema
+contain no channel, destination, or phone details. The token and chat id stay
+in the API process, and only a success/failure result flows back into the
+conversation. No phone number is stored or configured — the chat id is an
+opaque identifier. Delivery failures are logged without the credential or
+destination. Abuse is limited to one note per conversation plus a global
+five-minute cooldown (process-local, so a restart clears it).
 
 ## Running it
 

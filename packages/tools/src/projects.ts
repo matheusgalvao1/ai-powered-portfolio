@@ -58,6 +58,7 @@ export function createListProjectsTool(
 ): RegisteredTool {
   return {
     name: "list_projects",
+    uiLabel: "Reviewing projects",
     description:
       "List a few of Matheus's projects, optionally filtered by a skill or technology. " +
       "Use it when someone asks what he has built, wants examples of his work, or asks " +

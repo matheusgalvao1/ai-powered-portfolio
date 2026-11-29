@@ -12,6 +12,7 @@ function fakeRegistry(
     specs: () => [],
     execute,
     terminalOf: (name) => (name === terminalName ? "question" : undefined),
+    labelOf: (name) => (name === "test_tool" ? "Testing a tool" : undefined),
   };
 }
 
@@ -132,8 +133,8 @@ describe("runAgentLoop", () => {
     });
 
     expect(events.filter((event) => event.type === "tool")).toEqual([
-      { type: "tool", name: "test_tool", status: "started", toolCallId: "t1" },
-      { type: "tool", name: "test_tool", status: "completed", toolCallId: "t1" },
+      { type: "tool", name: "test_tool", status: "started", toolCallId: "t1", label: "Testing a tool" },
+      { type: "tool", name: "test_tool", status: "completed", toolCallId: "t1", label: "Testing a tool" },
     ]);
   });
 

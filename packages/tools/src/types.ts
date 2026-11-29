@@ -18,6 +18,9 @@ export type TerminalToolKind = "question";
 export type RegisteredTool = {
   name: string;
   description: string;
+  // Short, user-facing activity label shown in the chat timeline in place of
+  // the raw tool name. Required so a new tool cannot ship without one.
+  uiLabel: string;
   inputSchema: z.ZodType;
   execute: (input: unknown) => Promise<unknown> | unknown;
   terminal?: TerminalToolKind;
