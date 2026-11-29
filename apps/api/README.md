@@ -22,29 +22,7 @@ Each `/chat` request runs a hand-rolled agent loop (`@portfolio/agent`, 12-facto
 - **Bounded emptiness**: an empty tool-free response gets one retry with a system nudge; a second one fails the turn through the `max_steps` path.
 - **Truncation detection**: `stopReason` is captured per step. A `max_tokens` truncation completes with the partial text and logs a loud server-side warning; truncation isn't surfaced to the client yet by design.
 
-## Tools
-
-`@portfolio/tools` owns the registry. Every tool declares a required `uiLabel`; the loop sends it with each tool event so the timeline shows human text instead of the raw name. Inputs are Zod-validated, unknown tools are rejected, execution errors become safe tool results (no stack traces), and tool calls per request are capped by `MAX_TOOL_CALLS`.
-
-Prompt guidance is included only when the tool is registered and its backing data exists, so the model is never pointed at a tool it cannot call. Background, experience, and skills come from the Notion-generated Markdown knowledge base; projects come from the curated allow list in `scripts/projects.config.ts`.
-
-### `get_contact_information`
-
-Returns Matheus's public links (`CONTACT_EMAIL`, `CONTACT_LINKEDIN`, `CONTACT_GITHUB`) and omits unset values. Registered only when at least one is set; otherwise the sidebar hides the links, `GET /contact` returns 404, and the tool and its prompt rule are dropped. Read-only.
-
-### `list_projects`
-
-Reads the generated `knowledge/portfolio.json` artifact, optionally filtered by `skill` and capped by `limit`. Registered only when the artifact exists and validates; a fresh checkout has none, so the tool and its prompt rule are dropped. Read-only.
-
-### `ask_user`
-
-Terminal control tool: asks one question with two to four short options and ends the turn. The client renders the options plus an Other row that focuses the chat composer; the choice arrives as the next user message. Always registered. Its prompt rule mentions the urgent-contact confirmation only when that tool is enabled.
-
-### `request_urgent_contact`
-
-Relays a visitor-confirmed note to the owner through a private server-side channel, in the visitor's own words. Registered only when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set; otherwise the tool and its prompt rules are dropped and the assistant falls back to public contact details when they exist.
-
-Limits: three notes per rolling ten minutes and ten total per conversation, plus thirty total per client IP. There is no global cap, and the counters are process-local. Results distinguish `chat_limit`, `chat_rate_limited`, `ip_limit`, and `failed`. The tool's name, description, schema, and results expose no channel, destination, or credential to the model.
+Tools (`@portfolio/tools`): `get_contact_information`, reading public contact settings from environment variables; `list_projects`, reading the generated `knowledge/portfolio.json` artifact (a fresh checkout has none, and the tool is then left out of the registry); `ask_user`, a terminal tool that asks a clarifying question with two to four options; and `request_urgent_contact`, which passes a confirmed note from the visitor to the owner through a private server-side channel. Every tool declares a required `uiLabel`, and the loop sends it with each tool event so the client shows that text instead of the raw tool name; the web keeps only a fallback map for older APIs. The question ends the turn: the client renders the options as buttons plus an Other row that focuses the chat composer for a free-text reply, then sends the visitor's choice as the next user message. The urgent-contact tool is registered only when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set, allows at most three notes per rolling ten minutes and ten total per conversation plus thirty total per client IP (no global cap), and exposes no channel, destination, or credential to the model. Background, experience, and skills come from the Notion-generated Markdown knowledge base; projects come from the curated allow list in `scripts/projects.config.ts`. Tool inputs are Zod-validated, unknown tools are rejected, execution errors become safe tool results (no stack traces), and tool calls per request are capped by `MAX_TOOL_CALLS`.
 
 ## Endpoints
 

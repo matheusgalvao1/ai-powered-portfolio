@@ -34,26 +34,43 @@ describe("buildSystemPrompt", () => {
     expect(prompt).not.toContain("{{");
   });
 
-  it("documents get_contact_information only when contact details are configured", () => {
-    expect(build({ contact: true })).toContain("- Use get_contact_information");
-    expect(build({ contact: false })).not.toContain("get_contact_information");
+  it("gives each available tool its own H3 section", () => {
+    const prompt = build();
+
+    expect(prompt).toContain("### get_contact_information");
+    expect(prompt).toContain("### list_projects");
+    expect(prompt).toContain("### ask_user");
+    expect(prompt).toContain("### request_urgent_contact");
   });
 
-  it("documents list_projects only when the artifact is available", () => {
-    expect(build({ projects: true })).toContain("- Use list_projects");
+  it("omits the contact section and tool when nothing is configured", () => {
+    const prompt = build({ contact: false });
+
+    expect(prompt).not.toContain("### get_contact_information");
+    expect(prompt).not.toContain("get_contact_information");
+  });
+
+  it("omits the projects section when the artifact is unavailable", () => {
     // Pointing the model at a tool the registry does not expose would make it
     // call into a guaranteed error.
-    expect(build({ projects: false })).not.toContain("list_projects");
+    const prompt = build({ projects: false });
+
+    expect(prompt).not.toContain("### list_projects");
+    expect(prompt).not.toContain("list_projects");
   });
 
-  it("documents urgent contact only when Telegram is configured", () => {
-    expect(build({ urgent: true })).toContain("request_urgent_contact");
-    expect(build({ urgent: false })).not.toContain("request_urgent_contact");
+  it("omits the urgent-contact section when Telegram is not configured", () => {
+    const prompt = build({ urgent: false });
+
+    expect(prompt).not.toContain("### request_urgent_contact");
+    expect(prompt).not.toContain("request_urgent_contact");
   });
 
-  it("mentions the urgent-contact confirmation in the ask_user rule only when available", () => {
+  it("keeps ask_user and only mentions the urgent confirmation when available", () => {
     expect(build({ urgent: true })).toContain("urgent-contact confirmation below");
-    expect(build({ urgent: false })).not.toContain("urgent-contact confirmation");
+    const withoutUrgent = build({ urgent: false });
+    expect(withoutUrgent).toContain("### ask_user");
+    expect(withoutUrgent).not.toContain("urgent-contact confirmation");
   });
 
   it("adapts the urgent-contact fallback to whether contact details exist", () => {
