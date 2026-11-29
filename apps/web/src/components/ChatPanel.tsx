@@ -19,6 +19,7 @@ export function ChatPanel() {
   const {
     messages,
     sendMessage,
+    answerQuestion,
     isSending,
     stop,
     resetConversation,
@@ -177,6 +178,13 @@ export function ChatPanel() {
   // Collapsed by default: each visit starts with the history rail closed.
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  // Incrementing this asks the composer to take focus, used by the question
+  // card's "Other (type on the chat)" row.
+  const [composerFocusRequest, setComposerFocusRequest] = useState(0);
+  const focusComposer = useCallback(() => {
+    setComposerFocusRequest((request) => request + 1);
+  }, []);
+
   // The orb parks beside the most recent real assistant turn; interrupt and
   // error tombstones never host it.
   const turns = groupTurns(messages).map((turn) =>
@@ -192,7 +200,10 @@ export function ChatPanel() {
       (turn.id === "welcome" ||
         turn.status === "streaming" ||
         turn.blocks.some(
-          (block) => block.kind === "text" || block.kind === "activity",
+          (block) =>
+            block.kind === "text" ||
+            block.kind === "activity" ||
+            block.kind === "question",
         ))
     ) {
       orbTurnIndex = i;
@@ -299,11 +310,19 @@ export function ChatPanel() {
               turn={turn}
               hasOrb={index === orbTurnIndex}
               isCompact={isCompact}
+              onAnswer={answerQuestion}
+              onOther={focusComposer}
+              answerDisabled={isSending}
             />
           ))}
         </div>
       </div>
-      <Composer disabled={isSending} onSubmit={handleSubmitMessage} onStop={stop} />
+      <Composer
+        disabled={isSending}
+        focusRequest={composerFocusRequest}
+        onSubmit={handleSubmitMessage}
+        onStop={stop}
+      />
     </section>
     </>
   );

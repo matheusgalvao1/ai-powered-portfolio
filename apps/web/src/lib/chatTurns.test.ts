@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  answerPendingQuestions,
   appendToken,
   applyMessageEnd,
+  applyQuestion,
   applyThinking,
   applyTool,
   completeTurn,
@@ -9,8 +11,10 @@ import {
   groupTurns,
   interruptTurn,
   pendingAssistantMessage,
+  selectQuestionOption,
   trimIncompleteTurn,
   welcomeMessage,
+  welcomeQuestionMessage,
   type UiMessage,
 } from "./chatTurns.js";
 
@@ -312,5 +316,69 @@ describe("groupTurns", () => {
       },
     ]);
     expect(interruptedTurn[0]?.status).toBe("interrupted");
+  });
+});
+
+describe("question cards", () => {
+  it("builds a static starter question for the welcome turn", () => {
+    const message = welcomeQuestionMessage();
+
+    expect(message).toMatchObject({
+      id: "welcome-question",
+      turnId: "welcome",
+      kind: "question",
+      status: "done",
+    });
+    expect(message.question?.options).toHaveLength(4);
+  });
+
+  const questionEvent = {
+    type: "question" as const,
+    questionId: "q1",
+    question: "Which project?",
+    options: ["Portfolio", "Tooling"],
+  };
+
+  it("adds the question at the end of the turn", () => {
+    const messages = applyQuestion(
+      [userMessage("t1"), pendingAssistantMessage("t1")],
+      "t1",
+      questionEvent,
+    );
+
+    expect(messages.at(-1)).toMatchObject({
+      id: "q1",
+      turnId: "t1",
+      role: "assistant",
+      kind: "question",
+      text: "Which project?",
+      status: "done",
+      question: { options: ["Portfolio", "Tooling"] },
+    });
+  });
+
+  it("records a clicked option", () => {
+    const messages = selectQuestionOption(
+      applyQuestion([userMessage("t1")], "t1", questionEvent),
+      "q1",
+      "Tooling",
+    );
+
+    expect(messages[1]?.question).toEqual({
+      options: ["Portfolio", "Tooling"],
+      selected: "Tooling",
+      answered: true,
+    });
+  });
+
+  it("closes unanswered cards when the visitor types instead", () => {
+    const messages = answerPendingQuestions(
+      applyQuestion([userMessage("t1")], "t1", questionEvent),
+    );
+
+    expect(messages[1]?.question).toEqual({
+      options: ["Portfolio", "Tooling"],
+      answered: true,
+    });
   });
 });

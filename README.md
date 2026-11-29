@@ -15,7 +15,7 @@ packages/
   config/   Model/server/CORS/agent-limit configuration, read from env
   agent/    State-reducer agent loop: native multi-turn messages, plain-text
             termination, OpenRouter streaming step
-  tools/    Tool registry + get_contact_information and list_projects tools
+  tools/    Tool registry + contact, projects, and clarifying-question tools
 knowledge/
   knowledge-base.md        Generated locally from Notion — not committed (see below)
   notion-template.md       The expected Notion page structure for the sync — follow it

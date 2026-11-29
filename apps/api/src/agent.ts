@@ -8,6 +8,7 @@ import {
   type UserAttachment,
 } from "@portfolio/agent";
 import {
+  createAskUserTool,
   createGetContactInformationTool,
   createListProjectsTool,
   createToolRegistry,
@@ -48,6 +49,7 @@ export type PortfolioAgent = {
 export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioAgent {
   const registry = createToolRegistry([
     createGetContactInformationTool(contactConfig),
+    createAskUserTool(),
     ...(options.projects ? [createListProjectsTool(options.projects)] : []),
   ]);
 

@@ -114,6 +114,27 @@ describe("migrateStoredMessages", () => {
 
     expect(migrateStoredMessages(messages)).toEqual(messages);
   });
+
+  it("preserves a question card and its selection", () => {
+    const messages: UiMessage[] = [
+      userMessage("t1", "Tell me about a project"),
+      {
+        id: "q1",
+        turnId: "t1",
+        role: "assistant",
+        kind: "question",
+        text: "Which project?",
+        status: "done",
+        question: {
+          options: ["Portfolio", "Tooling"],
+          selected: "Tooling",
+          answered: true,
+        },
+      },
+    ];
+
+    expect(migrateStoredMessages(messages)).toEqual(messages);
+  });
 });
 
 describe("active conversation storage", () => {

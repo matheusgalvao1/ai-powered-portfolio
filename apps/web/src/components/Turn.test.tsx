@@ -58,6 +58,9 @@ describe("Turn", () => {
         turn={presentTurn(buildTurn(), "timeline")}
         hasOrb={false}
         isCompact={false}
+        onAnswer={() => {}}
+        onOther={() => {}}
+        answerDisabled={false}
       />,
     );
 
@@ -73,12 +76,155 @@ describe("Turn", () => {
     );
   });
 
+  it("renders a question as option buttons", () => {
+    const turn = groupTurns([
+      {
+        id: "u1",
+        turnId: "t1",
+        role: "user",
+        kind: "user",
+        text: "Tell me about a project",
+        status: "done",
+      },
+      {
+        id: "q1",
+        turnId: "t1",
+        role: "assistant",
+        kind: "question",
+        text: "Which project?",
+        status: "done",
+        question: { options: ["Portfolio", "Tooling"] },
+      },
+    ])[0]!;
+
+    const html = renderToStaticMarkup(
+      <Turn
+        turn={presentTurn(turn, "timeline")}
+        hasOrb={false}
+        isCompact={false}
+        onAnswer={() => {}}
+        onOther={() => {}}
+        answerDisabled={false}
+      />,
+    );
+
+    expect(html).toContain("Which project?");
+    expect(html).toContain("Portfolio");
+    expect(html).toContain("Tooling");
+    expect(html).toContain("Other (type on the chat)");
+    expect(html).toContain(">C</span>");
+    expect(html).toContain("question-option");
+    expect(html).not.toContain("disabled");
+  });
+
+  it("shows a typed answer recorded under Other", () => {
+    const turn = groupTurns([
+      {
+        id: "u1",
+        turnId: "t1",
+        role: "user",
+        kind: "user",
+        text: "Tell me about a project",
+        status: "done",
+      },
+      {
+        id: "q1",
+        turnId: "t1",
+        role: "assistant",
+        kind: "question",
+        text: "Which project?",
+        status: "done",
+        question: {
+          options: ["Portfolio", "Tooling"],
+          selected: "A different role",
+          answered: true,
+        },
+      },
+    ])[0]!;
+
+    const html = renderToStaticMarkup(
+      <Turn
+        turn={presentTurn(turn, "timeline")}
+        hasOrb={false}
+        isCompact={false}
+        onAnswer={() => {}}
+        onOther={() => {}}
+        answerDisabled={false}
+      />,
+    );
+
+    expect(html).toContain("You answered: A different role");
+    expect(html).toContain("disabled");
+  });
+
+  it("parks the orb beside the question card", () => {
+    const turn = groupTurns([
+      {
+        id: "u1",
+        turnId: "t1",
+        role: "user",
+        kind: "user",
+        text: "Tell me about a project",
+        status: "done",
+      },
+      {
+        id: "q1",
+        turnId: "t1",
+        role: "assistant",
+        kind: "question",
+        text: "Which project?",
+        status: "done",
+        question: { options: ["Portfolio", "Tooling"] },
+      },
+    ])[0]!;
+
+    const html = renderToStaticMarkup(
+      <Turn
+        turn={presentTurn(turn, "timeline")}
+        hasOrb
+        isCompact={false}
+        onAnswer={() => {}}
+        onOther={() => {}}
+        answerDisabled={false}
+      />,
+    );
+
+    expect(html).toContain("message assistant question last");
+    expect(html).toContain("message-activity");
+  });
+
+  it("keeps the orb with narration before a tool call", () => {
+    const html = renderToStaticMarkup(
+      <Turn
+        turn={presentTurn(buildTurn(), "timeline")}
+        hasOrb
+        isCompact={false}
+        onAnswer={() => {}}
+        onOther={() => {}}
+        answerDisabled={false}
+      />,
+    );
+
+    const lastClass = html.indexOf("message assistant last");
+    const orb = html.indexOf("message-activity");
+    const narration = html.indexOf("Let me check.");
+
+    expect(lastClass).toBeGreaterThan(-1);
+    expect(orb).toBeGreaterThan(lastClass);
+    expect(orb).toBeLessThan(narration);
+    // Only the top text block hosts the orb, not the later tool/answer blocks.
+    expect(html.indexOf("message assistant last", lastClass + 1)).toBe(-1);
+  });
+
   it("renders only the final answer in status mode", () => {
     const html = renderToStaticMarkup(
       <Turn
         turn={presentTurn(buildTurn(), "status")}
         hasOrb={false}
         isCompact={false}
+        onAnswer={() => {}}
+        onOther={() => {}}
+        answerDisabled={false}
       />,
     );
 
