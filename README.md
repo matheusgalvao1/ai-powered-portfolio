@@ -15,13 +15,18 @@ packages/
   config/   Model/server/CORS/agent-limit configuration, read from env
   agent/    State-reducer agent loop: native multi-turn messages, plain-text
             termination, OpenRouter streaming step
-  tools/    Tool registry + contact and clarifying-question tools
+  tools/    Tool registry + contact, projects, and clarifying-question tools
 knowledge/
   knowledge-base.md        Generated locally from Notion — not committed (see below)
   notion-template.md       The expected Notion page structure for the sync — follow it
+  portfolio.json           Generated from the project allow list — not committed either
 scripts/
   sync-notion.ts      Pulls the knowledge base from Notion into knowledge/
                       (page structure: knowledge/notion-template.md)
+  sync-github.ts      Builds knowledge/portfolio.json from the allow list in
+                      projects.config.ts plus public GitHub metadata
+  projects.config.ts  Which repos the assistant may talk about, and the curated
+                      wording (summaries, stack, highlights) for each one
 ```
 
 `apps/api` and `apps/web` each have their own README with details specific to that app.
@@ -96,6 +101,23 @@ The production release workflow regenerates this file from Notion before it
 deploys the API; it is never committed or uploaded as a workflow artifact.
 The weekly Notion workflow redeploys only the API when the generated content
 changes; frontend deployments remain tied to a GitHub Release.
+
+## Projects
+
+The `list_projects` tool answers only from `knowledge/portfolio.json`, which is
+built from an allow list rather than by enumerating GitHub:
+
+```bash
+pnpm sync:github
+```
+
+Only repos listed in `scripts/projects.config.ts` can appear, so forks,
+coursework and abandoned experiments stay out of the assistant's answers.
+Public entries take their repo link, language, topics and homepage from GitHub.
+Private entries are config-only and never fetched: the repo page would 404 for
+visitors, so no link is emitted. The artifact is gitignored and regenerated
+before every deploy; if it is missing, the API logs a warning and leaves the
+tool out of the registry instead of failing to start.
 
 ## Production Deployment
 

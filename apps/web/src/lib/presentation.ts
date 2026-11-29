@@ -4,6 +4,7 @@ export type PresentationMode = "timeline" | "status";
 
 const TOOL_LABELS: Record<string, string> = {
   get_contact_information: "Looking up contact info",
+  list_projects: "Reviewing projects",
 };
 
 export function toolLabel(name: string | undefined): string {

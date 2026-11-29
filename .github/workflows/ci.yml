@@ -48,6 +48,7 @@ jobs:
 
       - name: Test API and web
         run: |
+          pnpm --filter @portfolio/tools test
           pnpm --filter @portfolio/api test
           pnpm --filter @portfolio/web test
         env:
