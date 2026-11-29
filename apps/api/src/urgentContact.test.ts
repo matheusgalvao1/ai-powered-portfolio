@@ -47,7 +47,10 @@ describe("request_urgent_contact", () => {
     const { tool, send } = toolHarness();
 
     await tool.execute({ note: "First request" });
-    await expect(tool.execute({ note: "Second request" })).resolves.toEqual({ notified: false });
+    await expect(tool.execute({ note: "Second request" })).resolves.toEqual({
+      notified: false,
+      reason: "already_sent",
+    });
     expect(send).toHaveBeenCalledTimes(1);
   });
 
@@ -70,7 +73,11 @@ describe("request_urgent_contact", () => {
     });
 
     await first.execute({ note: "First" });
-    await expect(second.execute({ note: "Second" })).resolves.toEqual({ notified: false });
+    await expect(second.execute({ note: "Second" })).resolves.toEqual({
+      notified: false,
+      reason: "cooldown",
+      retryAfterSeconds: 59,
+    });
     expect(send).toHaveBeenCalledTimes(1);
   });
 
@@ -100,7 +107,10 @@ describe("request_urgent_contact", () => {
     const send = vi.fn<UrgentContactNotifier["send"]>(async () => false);
     const { tool, state } = toolHarness({ send });
 
-    await expect(tool.execute({ note: "Please" })).resolves.toEqual({ notified: false });
+    await expect(tool.execute({ note: "Please" })).resolves.toEqual({
+      notified: false,
+      reason: "failed",
+    });
     expect(state.notifiedSessions.size).toBe(0);
   });
 

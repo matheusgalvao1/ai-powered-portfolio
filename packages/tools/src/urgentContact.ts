@@ -53,6 +53,17 @@ export function buildVisitorNote(note: string): string {
   ].join("\n");
 }
 
+// What the model gets back. Failure reasons are safe to describe to the
+// visitor: already_sent means this conversation used its one note, cooldown
+// means the shared window is still open, failed means the channel rejected it.
+export type UrgentContactResult =
+  | { notified: true }
+  | {
+      notified: false;
+      reason: "already_sent" | "cooldown" | "failed";
+      retryAfterSeconds?: number;
+    };
+
 export function createRequestUrgentContactTool({
   notifier,
   state,
@@ -82,12 +93,19 @@ export function createRequestUrgentContactTool({
       // Already delivered once for this conversation. Nothing new happens, and
       // the model gets a result it can report without inventing a failure.
       if (state.notifiedSessions.has(sessionId)) {
-        return { notified: false };
+        console.info("[notify] suppressed (already sent for this conversation)");
+        return { notified: false, reason: "already_sent" };
       }
 
       const nowMs = now();
-      if (nowMs - state.lastNotifiedAt < cooldownMs) {
-        return { notified: false };
+      const elapsedMs = nowMs - state.lastNotifiedAt;
+      if (elapsedMs < cooldownMs) {
+        console.info("[notify] suppressed (global cooldown)");
+        return {
+          notified: false,
+          reason: "cooldown",
+          retryAfterSeconds: Math.max(1, Math.ceil((cooldownMs - elapsedMs) / 1000)),
+        };
       }
 
       // Reserve the conversation and the shared cooldown before the network
@@ -101,7 +119,7 @@ export function createRequestUrgentContactTool({
         // A failed delivery still counts against the cooldown so a model retry
         // cannot hammer the provider, but the conversation may try again later.
         state.notifiedSessions.delete(sessionId);
-        return { notified: false };
+        return { notified: false, reason: "failed" };
       }
 
       return { notified: true };
