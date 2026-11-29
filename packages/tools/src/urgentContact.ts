@@ -13,21 +13,31 @@ export type UrgentContactNotifier = {
   send: (text: string) => Promise<boolean>;
 };
 
-// One note per conversation is the primary abuse control. The shared cooldown
-// stops a visitor from rotating sessions (or proxy IPs) to page the owner in a
-// burst. Process-local, like the rate limiter: a restart clears the cooldown,
-// and each API instance would enforce its own.
+type ChatUsage = {
+  total: number;
+  // Only reservations still inside the rate window are kept. The id lets a
+  // failed delivery roll back exactly its own reservation.
+  sentAt: Array<{ at: number; id: number }>;
+};
+
+// Process-local, like the rate limiter: a restart clears the counters, and
+// each API instance would enforce its own. There is deliberately no global
+// limit; the bounds are per conversation and per client IP.
 export type UrgentContactState = {
-  notifiedSessions: Set<string>;
-  lastNotifiedAt: number;
+  chats: Map<string, ChatUsage>;
+  ipTotals: Map<string, number>;
+  nextReservationId: number;
 };
 
 export function createUrgentContactState(): UrgentContactState {
-  return { notifiedSessions: new Set(), lastNotifiedAt: 0 };
+  return { chats: new Map(), ipTotals: new Map(), nextReservationId: 0 };
 }
 
 const NOTE_MAX_LENGTH = 800;
-const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
+const CHAT_NOTE_LIMIT = 10;
+const CHAT_RATE_LIMIT = 3;
+const CHAT_RATE_WINDOW_MS = 10 * 60 * 1000;
+const IP_NOTE_LIMIT = 30;
 
 const inputSchema = z.object({
   note: z
@@ -53,14 +63,13 @@ export function buildVisitorNote(note: string): string {
   ].join("\n");
 }
 
-// What the model gets back. Failure reasons are safe to describe to the
-// visitor: already_sent means this conversation used its one note, cooldown
-// means the shared window is still open, failed means the channel rejected it.
+// What the model gets back. Reasons are safe to describe to the visitor;
+// retryAfterSeconds is a rough guide for the conversation rate limit.
 export type UrgentContactResult =
   | { notified: true }
   | {
       notified: false;
-      reason: "already_sent" | "cooldown" | "failed";
+      reason: "chat_limit" | "chat_rate_limited" | "ip_limit" | "failed";
       retryAfterSeconds?: number;
     };
 
@@ -68,13 +77,13 @@ export function createRequestUrgentContactTool({
   notifier,
   state,
   sessionId,
-  cooldownMs = DEFAULT_COOLDOWN_MS,
+  clientKey,
   now = Date.now,
 }: {
   notifier: UrgentContactNotifier;
   state: UrgentContactState;
   sessionId: string;
-  cooldownMs?: number;
+  clientKey: string;
   now?: () => number;
 }): RegisteredTool {
   return {
@@ -89,36 +98,54 @@ export function createRequestUrgentContactTool({
     inputSchema,
     async execute(rawInput) {
       const { note } = inputSchema.parse(rawInput);
+      const nowMs = now();
 
-      // Already delivered once for this conversation. Nothing new happens, and
-      // the model gets a result it can report without inventing a failure.
-      if (state.notifiedSessions.has(sessionId)) {
-        console.info("[notify] suppressed (already sent for this conversation)");
-        return { notified: false, reason: "already_sent" };
+      const usage = state.chats.get(sessionId) ?? { total: 0, sentAt: [] };
+      if (usage.total >= CHAT_NOTE_LIMIT) {
+        console.info("[notify] suppressed (conversation limit)");
+        return { notified: false, reason: "chat_limit" };
       }
 
-      const nowMs = now();
-      const elapsedMs = nowMs - state.lastNotifiedAt;
-      if (elapsedMs < cooldownMs) {
-        console.info("[notify] suppressed (global cooldown)");
+      const recent = usage.sentAt.filter(
+        (entry) => nowMs - entry.at < CHAT_RATE_WINDOW_MS,
+      );
+      if (recent.length >= CHAT_RATE_LIMIT) {
+        const thirdMostRecent = recent[recent.length - CHAT_RATE_LIMIT]!;
+        const retryMs = CHAT_RATE_WINDOW_MS - (nowMs - thirdMostRecent.at);
+        console.info("[notify] suppressed (conversation rate limit)");
         return {
           notified: false,
-          reason: "cooldown",
-          retryAfterSeconds: Math.max(1, Math.ceil((cooldownMs - elapsedMs) / 1000)),
+          reason: "chat_rate_limited",
+          retryAfterSeconds: Math.max(1, Math.ceil(retryMs / 1000)),
         };
       }
 
-      // Reserve the conversation and the shared cooldown before the network
-      // call. The check and the reservation run without yielding, so a second
-      // turn cannot slip through between them.
-      state.notifiedSessions.add(sessionId);
-      state.lastNotifiedAt = nowMs;
+      const ipTotal = state.ipTotals.get(clientKey) ?? 0;
+      if (ipTotal >= IP_NOTE_LIMIT) {
+        console.info("[notify] suppressed (client limit)");
+        return { notified: false, reason: "ip_limit" };
+      }
+
+      // Reserve the conversation, the rate slot, and the client total before
+      // the network call. The checks and the reservation run without yielding,
+      // so a second turn cannot slip through between them.
+      const reservationId = state.nextReservationId++;
+      usage.total += 1;
+      usage.sentAt = [...recent, { at: nowMs, id: reservationId }];
+      state.chats.set(sessionId, usage);
+      state.ipTotals.set(clientKey, ipTotal + 1);
 
       const delivered = await notifier.send(buildVisitorNote(note));
       if (!delivered) {
-        // A failed delivery still counts against the cooldown so a model retry
-        // cannot hammer the provider, but the conversation may try again later.
-        state.notifiedSessions.delete(sessionId);
+        // A failed delivery does not consume the conversation's limits; roll
+        // back this reservation so the visitor can retry.
+        usage.total -= 1;
+        usage.sentAt = usage.sentAt.filter((entry) => entry.id !== reservationId);
+        state.chats.set(sessionId, usage);
+        state.ipTotals.set(
+          clientKey,
+          Math.max(0, (state.ipTotals.get(clientKey) ?? 1) - 1),
+        );
         return { notified: false, reason: "failed" };
       }
 
