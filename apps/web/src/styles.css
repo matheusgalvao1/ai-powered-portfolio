@@ -4,24 +4,79 @@
   --sidebar-collapsed-width: 64px;
   --sidebar-collapsed-offset: 32px;
   --orb-space: calc(64px + 0.75rem);
+  --top-control-size: 36px;
+  --top-control-gap: 0.5rem;
+  --new-chat-open-width: 7rem;
+
+  color-scheme: dark;
   --bg: #0a0a0a;
   --bg-panel: #111113;
   --bg-input: rgba(255, 255, 255, 0.04);
   --bg-input-focus: rgba(255, 255, 255, 0.06);
   --border: rgba(255, 255, 255, 0.1);
   --border-strong: rgba(255, 255, 255, 0.18);
+  --border-faint: rgba(255, 255, 255, 0.055);
+  --surface-faint: rgba(255, 255, 255, 0.012);
+  --surface-subtle: rgba(255, 255, 255, 0.025);
+  --surface-raised: rgba(255, 255, 255, 0.08);
   --text: #f5f5f5;
   --text-muted: #a1a1aa;
   --text-faint: #71717a;
   --accent: #ffffff;
   --accent-text: #0a0a0a;
+  --user-bubble-bg: #1b1b1d;
+  --user-bubble-text: #d4d4d4;
+  --user-bubble-border: rgba(255, 255, 255, 0.07);
+  --backdrop: rgba(0, 0, 0, 0.5);
+  --focus-ring: rgba(255, 255, 255, 0.65);
+  --selected-bar: rgba(255, 255, 255, 0.75);
+  --admin-detail-bg: rgba(0, 0, 0, 0.12);
+  --live-dot: #9fcaad;
+  --live-glow: rgba(159, 202, 173, 0.42);
+  --divider-muted: #48484f;
   --error: #f87171;
+  --error-soft-border: rgba(248, 113, 113, 0.3);
+  --error-soft-bg: rgba(248, 113, 113, 0.06);
+  --error-soft-text: #fca5a5;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
   --font-sans:
     "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f7f7f8;
+  --bg-panel: #ffffff;
+  --bg-input: rgba(0, 0, 0, 0.04);
+  --bg-input-focus: rgba(0, 0, 0, 0.06);
+  --border: rgba(0, 0, 0, 0.1);
+  --border-strong: rgba(0, 0, 0, 0.18);
+  --border-faint: rgba(0, 0, 0, 0.07);
+  --surface-faint: rgba(0, 0, 0, 0.012);
+  --surface-subtle: rgba(0, 0, 0, 0.02);
+  --surface-raised: rgba(0, 0, 0, 0.06);
+  --text: #18181b;
+  --text-muted: #52525b;
+  --text-faint: #6b6b73;
+  --accent: #18181b;
+  --accent-text: #fafafa;
+  --user-bubble-bg: #ececf0;
+  --user-bubble-text: #27272a;
+  --user-bubble-border: rgba(0, 0, 0, 0.06);
+  --backdrop: rgba(0, 0, 0, 0.35);
+  --focus-ring: rgba(0, 0, 0, 0.6);
+  --selected-bar: rgba(0, 0, 0, 0.65);
+  --admin-detail-bg: rgba(0, 0, 0, 0.02);
+  --live-dot: #2f7d4f;
+  --live-glow: rgba(47, 125, 79, 0.25);
+  --divider-muted: #c4c4cc;
+  --error: #dc2626;
+  --error-soft-border: rgba(185, 28, 28, 0.25);
+  --error-soft-bg: rgba(185, 28, 28, 0.05);
+  --error-soft-text: #b91c1c;
 }
 
 * {
@@ -108,6 +163,37 @@ body {
 .sidebar-new-chat:disabled {
   opacity: 0.35;
   cursor: not-allowed;
+}
+
+.sidebar-theme {
+  position: fixed;
+  top: 6.5rem;
+  left: 1rem;
+  z-index: 3;
+  width: var(--top-control-size);
+  height: var(--top-control-size);
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease,
+    top 0.15s ease,
+    left 0.15s ease;
+}
+
+.sidebar-theme:hover {
+  color: var(--text);
+  background: var(--bg-input);
+}
+
+.sidebar-theme.open {
+  top: 1rem;
+  left: 1rem;
 }
 
 .sidebar-social {
@@ -292,7 +378,7 @@ body {
   position: fixed;
   inset: 0;
   z-index: 1;
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--backdrop);
   animation: backdrop-in 0.2s ease-out;
 }
 
@@ -417,10 +503,10 @@ body {
   max-width: min(85%, 46rem);
   white-space: pre-wrap;
   padding: 0.8rem 1.1rem;
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--user-bubble-border);
   border-radius: 22px 22px 7px 22px;
-  background: #1b1b1d;
-  color: #d4d4d4;
+  background: var(--user-bubble-bg);
+  color: var(--user-bubble-text);
   line-height: 1.5;
 }
 
@@ -598,7 +684,7 @@ body {
 }
 
 .message code {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-raised);
   border-radius: 4px;
   padding: 0.1rem 0.35rem;
   font-size: 0.85em;
@@ -609,7 +695,7 @@ body {
   margin: 0.7rem 0;
   padding: 0.8rem 0.9rem;
   overflow-x: auto;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-input-focus);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
@@ -651,7 +737,7 @@ body {
 }
 
 .message th {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-input-focus);
 }
 
 .message hr {
@@ -953,9 +1039,21 @@ body {
 
   .sidebar-new-chat.open {
     right: calc(100% - var(--sidebar-width) + 1rem);
-    width: max-content;
+    width: var(--new-chat-open-width);
     justify-content: flex-start;
     padding: 0 0.65rem;
+  }
+
+  .sidebar-theme {
+    top: 1rem;
+    left: auto;
+    right: calc(1rem + var(--top-control-size) + var(--top-control-gap));
+  }
+
+  .sidebar-theme.open {
+    top: 1rem;
+    left: auto;
+    right: calc(100% - var(--sidebar-width) + 1rem + var(--new-chat-open-width) + var(--top-control-gap));
   }
 
   .chat {
@@ -1067,12 +1165,12 @@ body {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #9fcaad;
-  box-shadow: 0 0 10px rgba(159, 202, 173, 0.42);
+  background: var(--live-dot);
+  box-shadow: 0 0 10px var(--live-glow);
 }
 
 .admin-environment-divider {
-  color: #48484f;
+  color: var(--divider-muted);
 }
 
 .admin-intro {
@@ -1122,11 +1220,34 @@ body {
   cursor: wait;
 }
 
+.admin-theme {
+  width: 2rem;
+  height: 2rem;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.admin-theme:hover {
+  background: var(--bg-input);
+  color: var(--text);
+}
+
 .admin-refresh:focus-visible,
+.admin-theme:focus-visible,
+.sidebar-theme:focus-visible,
 .admin-range button:focus-visible,
 .admin-conversation:focus-visible,
 .admin-back:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.65);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -1134,10 +1255,10 @@ body {
   margin: 0 0 0.6rem;
   padding: 0.65rem 0.85rem;
   flex: none;
-  border: 1px solid rgba(248, 113, 113, 0.3);
+  border: 1px solid var(--error-soft-border);
   border-radius: var(--radius-sm);
-  background: rgba(248, 113, 113, 0.06);
-  color: #fca5a5;
+  background: var(--error-soft-bg);
+  color: var(--error-soft-text);
   font-size: 0.84rem;
 }
 
@@ -1149,7 +1270,7 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.012);
+  background: var(--surface-faint);
 }
 
 .admin-list-panel,
@@ -1162,7 +1283,7 @@ body {
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.012);
+  background: var(--surface-faint);
 }
 
 .admin-panel-heading {
@@ -1247,7 +1368,7 @@ body {
 }
 
 .admin-range button.active {
-  background: rgba(255, 255, 255, 0.085);
+  background: var(--surface-raised);
   color: var(--text);
 }
 
@@ -1266,7 +1387,7 @@ body {
   gap: 0.42rem;
   padding: 0.9rem 1rem;
   border: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  border-bottom: 1px solid var(--border-faint);
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
@@ -1277,12 +1398,12 @@ body {
 
 .admin-conversation:hover,
 .admin-conversation.selected {
-  background: rgba(255, 255, 255, 0.045);
+  background: var(--bg-input);
   color: var(--text);
 }
 
 .admin-conversation.selected {
-  box-shadow: inset 2px 0 0 rgba(255, 255, 255, 0.75);
+  box-shadow: inset 2px 0 0 var(--selected-bar);
 }
 
 .admin-conversation-topline {
@@ -1342,7 +1463,7 @@ body {
 .admin-detail-panel {
   display: flex;
   flex-direction: column;
-  background: rgba(0, 0, 0, 0.12);
+  background: var(--admin-detail-bg);
 }
 
 .admin-detail-heading {
@@ -1404,12 +1525,12 @@ body {
   padding: 0.8rem 0.9rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--surface-subtle);
 }
 
 .admin-message.user {
   align-self: flex-end;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-input-focus);
 }
 
 .admin-message.summary {

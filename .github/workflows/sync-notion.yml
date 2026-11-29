@@ -101,7 +101,15 @@ jobs:
         run: |
           pnpm sync:notion
           test -s knowledge/knowledge-base.md
-          digest="$(sha256sum knowledge/knowledge-base.md | cut -d ' ' -f 1)"
+          files="knowledge/knowledge-base.md"
+          # Releases before the portfolio artifact existed have no sync script;
+          # the schedule runs against the released tag, so skip instead of failing.
+          if [ -f scripts/sync-github.ts ]; then
+            pnpm sync:github
+            test -s knowledge/portfolio.json
+            files="$files knowledge/portfolio.json"
+          fi
+          digest="$(cat $files | sha256sum | cut -d ' ' -f 1)"
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
           if [ "$digest" = "$LAST_DEPLOYED_KNOWLEDGE_SHA" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"

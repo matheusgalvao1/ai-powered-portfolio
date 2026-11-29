@@ -10,9 +10,11 @@ import {
 import {
   createAskUserTool,
   createGetContactInformationTool,
+  createListProjectsTool,
   createRequestUrgentContactTool,
   createToolRegistry,
   createUrgentContactState,
+  type PortfolioProject,
 } from "@portfolio/tools";
 import { contactConfig } from "@portfolio/config";
 import type { ConversationMessage } from "@portfolio/shared";
@@ -31,6 +33,9 @@ type PortfolioAgentOptions = {
   temperature?: number;
   maxIterations: number;
   maxToolCalls: number;
+  // Undefined when knowledge/portfolio.json is absent or invalid; the tool is
+  // then left out of the registry entirely rather than answering empty.
+  projects?: PortfolioProject[] | undefined;
 };
 
 export type PortfolioAgentContext = {
@@ -56,6 +61,7 @@ export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioA
   const baseTools = [
     createGetContactInformationTool(contactConfig),
     createAskUserTool(),
+    ...(options.projects ? [createListProjectsTool(options.projects)] : []),
   ];
 
   // Undefined when the notification channel is unconfigured: the tool is then

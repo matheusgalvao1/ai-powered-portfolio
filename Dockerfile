@@ -15,6 +15,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages packages/
 COPY apps apps/
 COPY knowledge/knowledge-base.md knowledge/knowledge-base.md
+COPY knowledge/portfolio.json knowledge/portfolio.json
 
 RUN pnpm install --frozen-lockfile
 
