@@ -9,31 +9,36 @@ import {
 import { createUrgentContactNotifier } from "./notifier.js";
 
 const SESSION = "7c9e6679-742f-40de-944b-e07fc1f90ae7";
-const OTHER_SESSION = "9b2f1f1e-0c1a-4f3e-8a4e-6a0f2c3d4b5a";
+const IP = "203.0.113.10";
+const OTHER_IP = "203.0.113.11";
 const START = 1_000_000;
+const TEN_MINUTES = 10 * 60 * 1000;
 
 function toolHarness({
   send = vi.fn<UrgentContactNotifier["send"]>(async () => true),
+  state = createUrgentContactState(),
   sessionId = SESSION,
+  clientKey = IP,
   now = () => START,
 }: {
   send?: UrgentContactNotifier["send"];
+  state?: ReturnType<typeof createUrgentContactState>;
   sessionId?: string;
+  clientKey?: string;
   now?: () => number;
 } = {}) {
-  const state = createUrgentContactState();
   const tool = createRequestUrgentContactTool({
     notifier: { send },
     state,
     sessionId,
-    cooldownMs: 60_000,
+    clientKey,
     now,
   });
   return { tool, send, state };
 }
 
 describe("request_urgent_contact", () => {
-  it("delivers one note and reports success", async () => {
+  it("delivers a note and reports success", async () => {
     const { tool, send } = toolHarness();
 
     await expect(tool.execute({ note: "I need to speak with him today." })).resolves.toEqual({
@@ -43,75 +48,121 @@ describe("request_urgent_contact", () => {
     expect(send).toHaveBeenCalledWith(buildVisitorNote("I need to speak with him today."));
   });
 
-  it("does not notify twice for the same conversation", async () => {
-    const { tool, send } = toolHarness();
-
-    await tool.execute({ note: "First request" });
-    await expect(tool.execute({ note: "Second request" })).resolves.toEqual({
-      notified: false,
-      reason: "already_sent",
-    });
-    expect(send).toHaveBeenCalledTimes(1);
-  });
-
-  it("blocks a different conversation during the global cooldown", async () => {
-    const state = createUrgentContactState();
-    const send = vi.fn<UrgentContactNotifier["send"]>(async () => true);
-    const first = createRequestUrgentContactTool({
-      notifier: { send },
-      state,
-      sessionId: SESSION,
-      cooldownMs: 60_000,
-      now: () => START,
-    });
-    const second = createRequestUrgentContactTool({
-      notifier: { send },
-      state,
-      sessionId: OTHER_SESSION,
-      cooldownMs: 60_000,
-      now: () => START + 1_000,
-    });
-
-    await first.execute({ note: "First" });
-    await expect(second.execute({ note: "Second" })).resolves.toEqual({
-      notified: false,
-      reason: "cooldown",
-      retryAfterSeconds: 59,
-    });
-    expect(send).toHaveBeenCalledTimes(1);
-  });
-
-  it("allows a later note once the cooldown has passed", async () => {
-    const state = createUrgentContactState();
-    const send = vi.fn<UrgentContactNotifier["send"]>(async () => true);
+  it("allows three notes per conversation in a ten-minute window", async () => {
     let nowMs = START;
+    const { tool, send } = toolHarness({ now: () => nowMs });
 
-    const toolFor = (sessionId: string) =>
-      createRequestUrgentContactTool({
-        notifier: { send },
-        state,
-        sessionId,
-        cooldownMs: 60_000,
-        now: () => nowMs,
+    for (let index = 0; index < 3; index += 1) {
+      await expect(tool.execute({ note: `Note ${index}` })).resolves.toEqual({
+        notified: true,
       });
+      nowMs += 60_000;
+    }
 
-    await toolFor(SESSION).execute({ note: "First" });
-    nowMs = START + 61_000;
-    await expect(toolFor(OTHER_SESSION).execute({ note: "Second" })).resolves.toEqual({
+    await expect(tool.execute({ note: "Fourth" })).resolves.toEqual({
+      notified: false,
+      reason: "chat_rate_limited",
+      retryAfterSeconds: 420,
+    });
+    expect(send).toHaveBeenCalledTimes(3);
+
+    // The first note leaves the window ten minutes after it was sent.
+    nowMs = START + TEN_MINUTES;
+    await expect(tool.execute({ note: "After the window" })).resolves.toEqual({
       notified: true,
     });
-    expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("reports failure without throwing and does not consume the session", async () => {
-    const send = vi.fn<UrgentContactNotifier["send"]>(async () => false);
+  it("caps a conversation at ten notes", async () => {
+    let nowMs = START;
+    const { tool } = toolHarness({ now: () => nowMs });
+
+    for (let index = 0; index < 10; index += 1) {
+      nowMs = START + index * TEN_MINUTES;
+      await expect(tool.execute({ note: `Note ${index}` })).resolves.toEqual({
+        notified: true,
+      });
+    }
+
+    nowMs = START + 10 * TEN_MINUTES;
+    await expect(tool.execute({ note: "Eleventh" })).resolves.toEqual({
+      notified: false,
+      reason: "chat_limit",
+    });
+  });
+
+  it("caps a client at thirty notes without any global limit", async () => {
+    const state = createUrgentContactState();
+    const send = vi.fn<UrgentContactNotifier["send"]>(async () => true);
+
+    for (let index = 0; index < 30; index += 1) {
+      const { tool } = toolHarness({
+        state,
+        send,
+        sessionId: `session-${index}`,
+        now: () => START,
+      });
+      await expect(tool.execute({ note: `Note ${index}` })).resolves.toEqual({
+        notified: true,
+      });
+    }
+
+    const { tool } = toolHarness({
+      state,
+      send,
+      sessionId: "session-30",
+      now: () => START,
+    });
+    await expect(tool.execute({ note: "One more" })).resolves.toEqual({
+      notified: false,
+      reason: "ip_limit",
+    });
+    expect(send).toHaveBeenCalledTimes(30);
+  });
+
+  it("counts each client separately", async () => {
+    const state = createUrgentContactState();
+    const send = vi.fn<UrgentContactNotifier["send"]>(async () => true);
+
+    for (let index = 0; index < 30; index += 1) {
+      const { tool } = toolHarness({
+        state,
+        send,
+        sessionId: `a-${index}`,
+        now: () => START,
+      });
+      await tool.execute({ note: `A ${index}` });
+    }
+
+    const { tool } = toolHarness({
+      state,
+      send,
+      sessionId: "b-0",
+      clientKey: OTHER_IP,
+      now: () => START,
+    });
+    await expect(tool.execute({ note: "From another client" })).resolves.toEqual({
+      notified: true,
+    });
+  });
+
+  it("does not consume the limits when delivery fails", async () => {
+    const send = vi
+      .fn<UrgentContactNotifier["send"]>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
     const { tool, state } = toolHarness({ send });
 
     await expect(tool.execute({ note: "Please" })).resolves.toEqual({
       notified: false,
       reason: "failed",
     });
-    expect(state.notifiedSessions.size).toBe(0);
+    await expect(tool.execute({ note: "Try again" })).resolves.toEqual({
+      notified: true,
+    });
+
+    expect(state.chats.get(SESSION)?.total).toBe(1);
+    expect(state.ipTotals.get(IP)).toBe(1);
   });
 
   it("does not expose the notification channel to the model", () => {
@@ -123,8 +174,8 @@ describe("request_urgent_contact", () => {
   });
 });
 
-describe("visitor note", () => {
-  it("quotes the visitor's note on one line", () => {
+describe("urgent contact message", () => {
+  it("keeps the visitor's note on one line", () => {
     expect(buildVisitorNote("  I need\n\nhelp\tnow  ")).toBe(
       [
         "A visitor to your portfolio site asked me to pass along this note:",

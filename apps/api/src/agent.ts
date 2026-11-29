@@ -16,7 +16,7 @@ import {
   createUrgentContactState,
   type PortfolioProject,
 } from "@portfolio/tools";
-import { contactConfig } from "@portfolio/config";
+import { contactConfig, hasContactInformation } from "@portfolio/config";
 import type { ConversationMessage } from "@portfolio/shared";
 import { createUrgentContactNotifier } from "./notifier.js";
 
@@ -41,9 +41,11 @@ type PortfolioAgentOptions = {
 export type PortfolioAgentContext = {
   summary: string | null;
   messages: ConversationMessage[];
-  // The urgent-contact tool is scoped to one conversation so it can enforce
-  // one note per session. It never reaches the model.
+  // The urgent-contact tool is scoped to one conversation and one client so
+  // it can enforce its per-chat and per-IP limits. Neither value reaches the
+  // model.
   sessionId: string;
+  clientKey: string;
 };
 
 export type PortfolioAgent = {
@@ -59,7 +61,9 @@ export type PortfolioAgent = {
 
 export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioAgent {
   const baseTools = [
-    createGetContactInformationTool(contactConfig),
+    ...(hasContactInformation(contactConfig)
+      ? [createGetContactInformationTool(contactConfig)]
+      : []),
     createAskUserTool(),
     ...(options.projects ? [createListProjectsTool(options.projects)] : []),
   ];
@@ -86,6 +90,7 @@ export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioA
                 notifier,
                 state: urgentContactState,
                 sessionId: context.sessionId,
+                clientKey: context.clientKey,
               }),
             ]
           : []),

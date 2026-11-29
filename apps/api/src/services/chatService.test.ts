@@ -142,6 +142,7 @@ describe("createChatService", () => {
       summary: string | null;
       messages: Array<{ content: string }>;
       sessionId: string;
+      clientKey: string;
     };
     expect(sent.summary).toBeNull();
     expect(sent.messages).toEqual([
@@ -149,6 +150,7 @@ describe("createChatService", () => {
       { role: "assistant", content: "earlier answer" },
     ]);
     expect(sent.sessionId).toBe(UUID);
+    expect(sent.clientKey).toBe("1.1.1.1");
     expect(harness.agentRun.mock.calls[0]?.[0]).toBe("follow-up");
   });
 

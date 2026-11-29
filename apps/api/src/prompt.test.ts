@@ -8,29 +8,77 @@ const promptPath = join(
   "../prompts/system.md",
 );
 
-function build(includesProjects: boolean): string {
+function build({
+  contact = true,
+  projects = true,
+  urgent = true,
+}: {
+  contact?: boolean;
+  projects?: boolean;
+  urgent?: boolean;
+} = {}): string {
   return buildSystemPrompt({
     systemPromptPath: promptPath,
     knowledgeBase: "Knowledge base body",
-    includesProjects,
+    includesContact: contact,
+    includesProjects: projects,
+    includesUrgentContact: urgent,
   });
 }
 
 describe("buildSystemPrompt", () => {
   it("inlines the knowledge base and leaves no placeholders behind", () => {
-    const prompt = build(true);
+    const prompt = build();
 
     expect(prompt).toContain("Knowledge base body");
     expect(prompt).not.toContain("{{");
   });
 
-  it("documents list_projects when the tool is registered", () => {
-    expect(build(true)).toContain("- Use list_projects");
+  it("gives each available tool its own H3 section", () => {
+    const prompt = build();
+
+    expect(prompt).toContain("### get_contact_information");
+    expect(prompt).toContain("### list_projects");
+    expect(prompt).toContain("### ask_user");
+    expect(prompt).toContain("### request_urgent_contact");
   });
 
-  it("omits the projects rule when the artifact is unavailable", () => {
+  it("omits the contact section and tool when nothing is configured", () => {
+    const prompt = build({ contact: false });
+
+    expect(prompt).not.toContain("### get_contact_information");
+    expect(prompt).not.toContain("get_contact_information");
+  });
+
+  it("omits the projects section when the artifact is unavailable", () => {
     // Pointing the model at a tool the registry does not expose would make it
     // call into a guaranteed error.
-    expect(build(false)).not.toContain("list_projects");
+    const prompt = build({ projects: false });
+
+    expect(prompt).not.toContain("### list_projects");
+    expect(prompt).not.toContain("list_projects");
+  });
+
+  it("omits the urgent-contact section when Telegram is not configured", () => {
+    const prompt = build({ urgent: false });
+
+    expect(prompt).not.toContain("### request_urgent_contact");
+    expect(prompt).not.toContain("request_urgent_contact");
+  });
+
+  it("keeps ask_user and only mentions the urgent confirmation when available", () => {
+    expect(build({ urgent: true })).toContain("urgent-contact confirmation below");
+    const withoutUrgent = build({ urgent: false });
+    expect(withoutUrgent).toContain("### ask_user");
+    expect(withoutUrgent).not.toContain("urgent-contact confirmation");
+  });
+
+  it("adapts the urgent-contact fallback to whether contact details exist", () => {
+    expect(build({ contact: true, urgent: true })).toContain(
+      "point them to Matheus's public contact details",
+    );
+    const withoutContact = build({ contact: false, urgent: true });
+    expect(withoutContact).toContain("cannot share another way to reach him");
+    expect(withoutContact).not.toContain("get_contact_information");
   });
 });

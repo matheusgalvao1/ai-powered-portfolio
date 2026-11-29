@@ -114,6 +114,7 @@ export function createChatService({
             summary: context.summary,
             messages: window.messages,
             sessionId,
+            clientKey,
           },
           toUserAttachments(attachments),
           emit,
