@@ -10,10 +10,13 @@ import {
 import {
   createAskUserTool,
   createGetContactInformationTool,
+  createGetLearningPathDetailsTool,
+  createListLearningPathsTool,
   createListProjectsTool,
   createRequestUrgentContactTool,
   createToolRegistry,
   createUrgentContactState,
+  type LearningPath,
   type PortfolioProject,
 } from "@portfolio/tools";
 import { contactConfig, hasContactInformation } from "@portfolio/config";
@@ -36,6 +39,8 @@ type PortfolioAgentOptions = {
   // Undefined when knowledge/portfolio.json is absent or invalid; the tool is
   // then left out of the registry entirely rather than answering empty.
   projects?: PortfolioProject[] | undefined;
+  // Same rule for content/learning-paths.json.
+  learningPaths?: LearningPath[] | undefined;
 };
 
 export type PortfolioAgentContext = {
@@ -66,6 +71,12 @@ export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioA
       : []),
     createAskUserTool(),
     ...(options.projects ? [createListProjectsTool(options.projects)] : []),
+    ...(options.learningPaths
+      ? [
+          createListLearningPathsTool(options.learningPaths),
+          createGetLearningPathDetailsTool(options.learningPaths),
+        ]
+      : []),
   ];
 
   // Undefined when the notification channel is unconfigured: the tool is then

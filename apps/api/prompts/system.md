@@ -20,6 +20,7 @@ Answer questions about Matheus's background, skills, experience, projects, and w
 
 {{CONTACT_SECTION}}
 {{PROJECTS_SECTION}}
+{{LEARNING_PATHS_SECTION}}
 {{ASK_USER_SECTION}}
 {{URGENT_CONTACT_SECTION}}
 ## Knowledge Base

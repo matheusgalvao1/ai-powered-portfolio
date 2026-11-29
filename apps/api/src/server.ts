@@ -6,6 +6,7 @@ import { complete } from "@portfolio/agent";
 import { createPortfolioAgent } from "./agent.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { loadPortfolioProjects } from "./portfolio.js";
+import { loadLearningPaths } from "./learningPaths.js";
 import { createSessionStore } from "./sessionStore.js";
 import { createPostgresSessionStore } from "./postgresStore.js";
 import { createSqlBudgetLedger } from "./budget.js";
@@ -38,6 +39,7 @@ const repoRootDir = join(apiDir, "../..");
 
 const knowledgeBase = readFileSync(join(repoRootDir, "knowledge/knowledge-base.md"), "utf8");
 const projects = loadPortfolioProjects(join(repoRootDir, "knowledge/portfolio.json"));
+const learningPaths = loadLearningPaths(join(repoRootDir, "knowledge/learning-paths.json"));
 
 const includesContact = hasContactInformation(contactConfig);
 const includesUrgentContact = Boolean(
@@ -49,6 +51,7 @@ const systemPrompt = buildSystemPrompt({
   knowledgeBase,
   includesContact,
   includesProjects: projects !== undefined,
+  includesLearningPaths: learningPaths !== undefined,
   includesUrgentContact,
 });
 const summarizerPrompt = readFileSync(
@@ -70,6 +73,7 @@ const agent = createPortfolioAgent({
   maxIterations: agentConfig.maxIterations,
   maxToolCalls: agentConfig.maxToolCalls,
   projects,
+  learningPaths,
 });
 
 function createConfiguredSessionStore() {

@@ -17,4 +17,7 @@ knowledge/knowledge-base.md
 # Curated project artifact for the list_projects tool; regenerate with
 # `pnpm sync:github`. The allow list lives in scripts/projects.config.ts.
 knowledge/portfolio.json
+# Learning-path catalogue for the learning-path tools; regenerate with
+# `pnpm sync:learning-paths` from a private portfolio-content checkout.
+knowledge/learning-paths.json
 .neon

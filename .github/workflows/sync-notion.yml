@@ -75,6 +75,14 @@ jobs:
           ref: ${{ steps.production.outputs.api_tag }}
           fetch-depth: 0
 
+      - name: Check out private content
+        uses: actions/checkout@v4
+        with:
+          repository: matheusgalvao1/portfolio-content
+          ref: main
+          ssh-key: ${{ secrets.CONTENT_DEPLOY_KEY }}
+          path: private-content
+
       - name: Verify the production API tag is on main
         env:
           PRODUCTION_API_TAG: ${{ steps.production.outputs.api_tag }}
@@ -109,6 +117,11 @@ jobs:
             test -s knowledge/portfolio.json
             files="$files knowledge/portfolio.json"
           fi
+          if [ -f scripts/sync-learning-paths.ts ]; then
+            pnpm sync:learning-paths
+            test -s knowledge/learning-paths.json
+            files="$files knowledge/learning-paths.json"
+          fi
           digest="$(cat $files | sha256sum | cut -d ' ' -f 1)"
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
           if [ "$digest" = "$LAST_DEPLOYED_KNOWLEDGE_SHA" ]; then
@@ -119,6 +132,7 @@ jobs:
         env:
           NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
           NOTION_ROOT_PAGE_ID: ${{ secrets.NOTION_ROOT_PAGE_ID }}
+          LEARNING_PATHS_SOURCE: private-content/learning-paths.json
           LAST_DEPLOYED_KNOWLEDGE_SHA: ${{ steps.production.outputs.knowledge_sha }}
 
       - name: Validate API image build (manual dry run only)

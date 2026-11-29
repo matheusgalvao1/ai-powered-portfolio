@@ -58,23 +58,34 @@ jobs:
       - name: Build web client
         run: pnpm build
 
-      - name: Generate private knowledge base and portfolio artifact
+      - name: Check out private content
+        uses: actions/checkout@v4
+        with:
+          repository: matheusgalvao1/portfolio-content
+          ref: main
+          ssh-key: ${{ secrets.CONTENT_DEPLOY_KEY }}
+          path: private-content
+
+      - name: Generate private knowledge, projects and learning paths
         id: sync-knowledge
         run: |
           pnpm sync:notion
           pnpm sync:github
-          # One digest covers both generated inputs, so a projects-only change
+          pnpm sync:learning-paths
+          # One digest covers every generated input, so a content-only change
           # still counts as new knowledge for the weekly refresh workflow.
-          digest="$(cat knowledge/knowledge-base.md knowledge/portfolio.json | sha256sum | cut -d ' ' -f 1)"
+          digest="$(cat knowledge/knowledge-base.md knowledge/portfolio.json knowledge/learning-paths.json | sha256sum | cut -d ' ' -f 1)"
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
         env:
           NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
           NOTION_ROOT_PAGE_ID: ${{ secrets.NOTION_ROOT_PAGE_ID }}
+          LEARNING_PATHS_SOURCE: private-content/learning-paths.json
 
       - name: Validate generated knowledge
         run: |
           test -s knowledge/knowledge-base.md
           test -s knowledge/portfolio.json
+          test -s knowledge/learning-paths.json
 
       - name: Validate API image build (manual dry run only)
         if: github.event_name == 'workflow_dispatch'

@@ -11,10 +11,12 @@ const promptPath = join(
 function build({
   contact = true,
   projects = true,
+  learningPaths = true,
   urgent = true,
 }: {
   contact?: boolean;
   projects?: boolean;
+  learningPaths?: boolean;
   urgent?: boolean;
 } = {}): string {
   return buildSystemPrompt({
@@ -22,6 +24,7 @@ function build({
     knowledgeBase: "Knowledge base body",
     includesContact: contact,
     includesProjects: projects,
+    includesLearningPaths: learningPaths,
     includesUrgentContact: urgent,
   });
 }
@@ -39,6 +42,8 @@ describe("buildSystemPrompt", () => {
 
     expect(prompt).toContain("### get_contact_information");
     expect(prompt).toContain("### list_projects");
+    expect(prompt).toContain("### list_learning_paths");
+    expect(prompt).toContain("### get_learning_path_details");
     expect(prompt).toContain("### ask_user");
     expect(prompt).toContain("### request_urgent_contact");
   });
@@ -57,6 +62,21 @@ describe("buildSystemPrompt", () => {
 
     expect(prompt).not.toContain("### list_projects");
     expect(prompt).not.toContain("list_projects");
+  });
+
+  it("omits the learning-path sections when the catalogue is unavailable", () => {
+    const prompt = build({ learningPaths: false });
+
+    expect(prompt).not.toContain("### list_learning_paths");
+    expect(prompt).not.toContain("list_learning_paths");
+    expect(prompt).not.toContain("get_learning_path_details");
+  });
+
+  it("frames learning paths as authored curriculum, without outcomes", () => {
+    const prompt = build();
+
+    expect(prompt).toContain("not as client projects");
+    expect(prompt).toContain("never claim learner outcomes");
   });
 
   it("omits the urgent-contact section when Telegram is not configured", () => {

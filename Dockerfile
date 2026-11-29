@@ -16,6 +16,7 @@ COPY packages packages/
 COPY apps apps/
 COPY knowledge/knowledge-base.md knowledge/knowledge-base.md
 COPY knowledge/portfolio.json knowledge/portfolio.json
+COPY knowledge/learning-paths.json knowledge/learning-paths.json
 
 RUN pnpm install --frozen-lockfile
 

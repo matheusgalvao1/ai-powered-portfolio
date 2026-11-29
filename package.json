@@ -14,6 +14,7 @@
     "typecheck": "pnpm -r typecheck && tsc --noEmit -p scripts/tsconfig.json",
     "sync:notion": "tsx --env-file-if-exists=.env scripts/sync-notion.ts",
     "sync:github": "tsx --env-file-if-exists=.env scripts/sync-github.ts",
+    "sync:learning-paths": "tsx --env-file-if-exists=.env scripts/sync-learning-paths.ts",
     "check:model": "tsx --env-file-if-exists=.env scripts/check-model.ts",
     "check:summarizer": "tsx --env-file-if-exists=.env scripts/check-summarizer.ts"
   },

@@ -15,17 +15,20 @@ packages/
   config/   Model/server/CORS/agent-limit configuration, read from env
   agent/    State-reducer agent loop: native multi-turn messages, plain-text
             termination, OpenRouter streaming step
-  tools/    Tool registry + contact, projects, clarifying-question, and
-            urgent-contact tools
+  tools/    Tool registry + contact, projects, learning-path,
+            clarifying-question, and urgent-contact tools
 knowledge/
   knowledge-base.md        Generated locally from Notion — not committed (see below)
   notion-template.md       The expected Notion page structure for the sync — follow it
   portfolio.json           Generated from the project allow list — not committed either
+  learning-paths.json      Generated from the private portfolio-content repo — never committed
 scripts/
   sync-notion.ts      Pulls the knowledge base from Notion into knowledge/
                       (page structure: knowledge/notion-template.md)
   sync-github.ts      Builds knowledge/portfolio.json from the allow list in
                       projects.config.ts plus public GitHub metadata
+  sync-learning-paths.ts  Copies the catalogue out of a private portfolio-content
+                      checkout into knowledge/learning-paths.json
   projects.config.ts  Which repos the assistant may talk about, and the curated
                       wording (summaries, stack, highlights) for each one
 ```
@@ -144,6 +147,36 @@ Private entries are config-only and never fetched: the repo page would 404 for
 visitors, so no link is emitted. The artifact is gitignored and regenerated
 before every deploy; if it is missing, the API logs a warning and leaves the
 tool out of the registry instead of failing to start.
+
+## Learning paths
+
+The CodeSignal paths Matheus designed and wrote live in a **private**
+companion repository, `matheusgalvao1/portfolio-content` — 52 paths and 204
+courses, each with what it teaches, what learners build, topics, tools and
+per-course summaries. They are work product, so neither the content nor its
+history belongs in this public repo.
+
+Before deploying, the release workflow checks that repository out with a
+read-only deploy key and regenerates the local artifact:
+
+```bash
+LEARNING_PATHS_SOURCE=../portfolio-content/learning-paths.json pnpm sync:learning-paths
+```
+
+This writes `knowledge/learning-paths.json`, which is gitignored like the
+knowledge base and copied into the API image. The schema in
+`packages/tools/src/learningPaths.ts` validates the export at sync time, so a
+bad file fails the deploy instead of silently disabling the tools.
+
+Two tools read the artifact:
+
+- `list_learning_paths` filters the catalogue (free-text query, level, target
+  job, tool) into a compact index.
+- `get_learning_path_details` returns one path in full, including every course.
+
+Deprecated paths stay fetchable by id but are hidden from the default list.
+Update the private repository, not this one; the weekly refresh picks changes
+up and redeploys the API when the digest moves.
 
 ## Production Deployment
 

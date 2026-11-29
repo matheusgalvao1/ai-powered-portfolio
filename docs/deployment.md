@@ -122,7 +122,9 @@ the current instructions it prints.
 - Required GitHub Actions secrets: `CLOUDFLARE_API_TOKEN` (Cloudflare Pages
   Edit permission), `FLY_API_TOKEN` (app-scoped Fly deploy token),
   `NEON_MIGRATION_DATABASE_URL` (direct, non-pooled Postgres URL),
-  `NOTION_API_KEY`, and `NOTION_ROOT_PAGE_ID`. Required repository variables:
+  `NOTION_API_KEY`, `NOTION_ROOT_PAGE_ID`, and `CONTENT_DEPLOY_KEY` (the
+  private half of a read-only deploy key on `matheusgalvao1/portfolio-content`).
+  Required repository variables:
   `CLOUDFLARE_ACCOUNT_ID`, `VITE_API_BASE_URL`, and the bootstrap
   `PRODUCTION_API_TAG`.
 - `FLY_API_TOKEN` is app-scoped and expires after one year; rotate it before
@@ -146,6 +148,12 @@ release and weekly-refresh workflows before deploying. A manual local
 `fly deploy` therefore requires both sync commands. Private repos appear as
 curated prose with no repo link and are never fetched; if the artifact is
 missing when the API starts, it logs a warning and the tool is simply absent.
+
+`content/learning-paths.json` is replaced by `knowledge/learning-paths.json`,
+generated from a private `matheusgalvao1/portfolio-content` checkout
+(`LEARNING_PATHS_SOURCE`) with `pnpm sync:learning-paths`. It is gitignored
+too, and the release and weekly workflows check the private repo out with the
+read-only `CONTENT_DEPLOY_KEY` before building the image.
 
 Conversation messages and tool calls are stored in Neon Postgres and currently
 have no automatic retention/deletion job. The privacy notice in the chat

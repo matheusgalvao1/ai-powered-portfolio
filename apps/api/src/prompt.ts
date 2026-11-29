@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 
 // Guidance stays here rather than in the template so the prompt never points
-// the model at a tool the registry does not expose. Contact, projects, and
-// urgent contact all depend on deploy-time data.
+// the model at a tool the registry does not expose. Contact, projects,
+// learning paths, and urgent contact all depend on deploy-time data.
 const CONTACT_SECTION =
   "### get_contact_information\n\n" +
   "- Use get_contact_information when someone asks how to reach Matheus. " +
@@ -15,6 +15,19 @@ const PROJECTS_SECTION =
   "pass `skill` for that technology. If it returns no match, say you do not " +
   "have a project that matches instead of guessing. Do not list every project " +
   "unprompted.\n\n";
+
+const LEARNING_PATHS_SECTION =
+  "### list_learning_paths\n\n" +
+  "- Use list_learning_paths when someone asks what Matheus has taught, what " +
+  "curriculum he designed, or whether a topic appears in his teaching. Learning " +
+  "paths are CodeSignal curriculum he authored: describe them as teaching " +
+  "material he designed and wrote, not as client projects, and never claim " +
+  "learner outcomes, completion numbers, or ratings. Do not enumerate paths " +
+  "unless the question needs it.\n\n" +
+  "### get_learning_path_details\n\n" +
+  "- Use get_learning_path_details with an id from list_learning_paths to read " +
+  "one path in full, including its courses. Do not read paths the visitor did " +
+  "not ask about.\n\n";
 
 function askUserSection(includesUrgentContact: boolean): string {
   return (
@@ -63,18 +76,24 @@ export function buildSystemPrompt({
   knowledgeBase,
   includesContact,
   includesProjects,
+  includesLearningPaths,
   includesUrgentContact,
 }: {
   systemPromptPath: string;
   knowledgeBase: string;
   includesContact: boolean;
   includesProjects: boolean;
+  includesLearningPaths: boolean;
   includesUrgentContact: boolean;
 }): string {
   const template = readFileSync(systemPromptPath, "utf8");
   const withTools = template
     .replace("{{CONTACT_SECTION}}\n", includesContact ? CONTACT_SECTION : "")
     .replace("{{PROJECTS_SECTION}}\n", includesProjects ? PROJECTS_SECTION : "")
+    .replace(
+      "{{LEARNING_PATHS_SECTION}}\n",
+      includesLearningPaths ? LEARNING_PATHS_SECTION : "",
+    )
     .replace("{{ASK_USER_SECTION}}\n", askUserSection(includesUrgentContact))
     .replace(
       "{{URGENT_CONTACT_SECTION}}\n",
