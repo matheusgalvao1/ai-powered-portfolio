@@ -22,7 +22,7 @@ Each `/chat` request runs a hand-rolled agent loop (`@portfolio/agent`, 12-facto
 - **Bounded emptiness**: an empty tool-free response gets one retry with a system nudge; a second one fails the turn through the `max_steps` path.
 - **Truncation detection**: `stopReason` is captured per step. A `max_tokens` truncation completes with the partial text and logs a loud server-side warning; truncation isn't surfaced to the client yet by design.
 
-Tools (`@portfolio/tools`): `get_contact_information`, reading public contact settings from environment variables; `ask_user`, a terminal tool that asks a clarifying question with two to four options; and `request_urgent_contact`, which passes a confirmed note from the visitor to the owner through a private server-side channel. The question ends the turn: the client renders the options as buttons plus an Other row that focuses the chat composer for a free-text reply, then sends the visitor's choice as the next user message. The urgent-contact tool is registered only when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set, is scoped to one conversation, and exposes no channel, destination, or credential to the model. Background, experience, skills, and project details come from the Notion-generated Markdown knowledge base. Tool inputs are Zod-validated, unknown tools are rejected, execution errors become safe tool results (no stack traces), and tool calls per request are capped by `MAX_TOOL_CALLS`.
+Tools (`@portfolio/tools`): `get_contact_information`, reading public contact settings from environment variables; `ask_user`, a terminal tool that asks a clarifying question with two to four options; and `request_urgent_contact`, which passes a confirmed note from the visitor to the owner through a private server-side channel. Every tool declares a required `uiLabel`, and the loop sends it with each tool event so the client shows that text instead of the raw tool name; the web keeps only a fallback map for older APIs. The question ends the turn: the client renders the options as buttons plus an Other row that focuses the chat composer for a free-text reply, then sends the visitor's choice as the next user message. The urgent-contact tool is registered only when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set, is scoped to one conversation, and exposes no channel, destination, or credential to the model. Background, experience, skills, and project details come from the Notion-generated Markdown knowledge base. Tool inputs are Zod-validated, unknown tools are rejected, execution errors become safe tool results (no stack traces), and tool calls per request are capped by `MAX_TOOL_CALLS`.
 
 ## Endpoints
 
@@ -53,7 +53,7 @@ Responds as `text/event-stream` (SSE), one JSON object per `data:` frame:
 { type: "start"; requestId: string; sessionId: string }
 { type: "token"; value: string; messageId?: string }
 { type: "message_end"; messageId: string; final: boolean; truncated?: boolean }
-{ type: "tool"; name: string; status: "started" | "completed"; toolCallId?: string } // name only — never arguments or results
+{ type: "tool"; name: string; status: "started" | "completed"; label?: string; toolCallId?: string } // name and display label only — never arguments or results
 { type: "question"; questionId: string; question: string; options: string[] } // terminal: the turn ends, the client offers the options as buttons
 { type: "thinking"; status: "started" | "stopped" }               // only on models that emit reasoning deltas
 { type: "complete" }

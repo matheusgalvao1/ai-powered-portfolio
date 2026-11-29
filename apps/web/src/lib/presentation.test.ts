@@ -130,6 +130,19 @@ describe("presentTurn timeline", () => {
       active: true,
     });
   });
+
+  it("prefers the server-supplied tool label", () => {
+    const part = toolPart("t1", "call_1", "request_urgent_contact", "done");
+    part.toolLabel = "Passing along your note";
+    const turn = turnFrom([userMessage("t1"), part]);
+
+    const view = presentTurn(turn, "timeline");
+
+    expect(view.blocks[0]).toMatchObject({
+      kind: "activity",
+      label: "Passing along your note",
+    });
+  });
 });
 
 describe("presentTurn status", () => {

@@ -12,6 +12,9 @@ export type ToolRegistry = {
   // Undefined for ordinary data tools, which feed their result back to the
   // model. Terminal tools end the turn instead.
   terminalOf(name: string): TerminalToolKind | undefined;
+  // The user-facing activity label for a tool, sent with tool events so the
+  // client never has to keep its own name-to-label map in sync.
+  labelOf(name: string): string | undefined;
 };
 
 export function createToolRegistry(tools: RegisteredTool[]): ToolRegistry {
@@ -55,6 +58,10 @@ export function createToolRegistry(tools: RegisteredTool[]): ToolRegistry {
 
     terminalOf(name) {
       return byName.get(name)?.terminal;
+    },
+
+    labelOf(name) {
+      return byName.get(name)?.uiLabel;
     },
   };
 }

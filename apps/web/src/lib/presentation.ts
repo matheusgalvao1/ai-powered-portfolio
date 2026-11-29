@@ -2,6 +2,8 @@ import type { TurnGroup, UiMessage } from "./chatTurns.js";
 
 export type PresentationMode = "timeline" | "status";
 
+// Fallback labels for older APIs whose tool events did not carry a label.
+// New tools declare `uiLabel` in @portfolio/tools; do not add entries here.
 const TOOL_LABELS: Record<string, string> = {
   get_contact_information: "Looking up contact info",
 };
@@ -64,7 +66,7 @@ function activityBlock(message: UiMessage): PresentedBlock {
     label:
       message.kind === "thinking"
         ? "Thinking..."
-        : toolLabel(message.toolName),
+        : (message.toolLabel ?? toolLabel(message.toolName)),
     active:
       message.status === "pending" || message.status === "streaming",
   };

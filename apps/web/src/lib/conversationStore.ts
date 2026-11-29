@@ -140,6 +140,9 @@ export function migrateStoredMessages(raw: unknown[]): UiMessage[] {
         ...(typeof value.toolName === "string"
           ? { toolName: value.toolName }
           : {}),
+        ...(typeof value.toolLabel === "string"
+          ? { toolLabel: value.toolLabel }
+          : {}),
         ...(question ? { question } : {}),
         ...(attachments ? { attachments } : {}),
       });

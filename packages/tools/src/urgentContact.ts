@@ -72,6 +72,7 @@ export function createRequestUrgentContactTool({
       "Pass along a short note from the visitor to the site owner when the visitor " +
       "wants a prompt reply. Call this only after the visitor explicitly confirms " +
       "that they want the note delivered now. Use the visitor's own words.",
+    uiLabel: "Passing along your note",
     inputSchema,
     async execute(rawInput) {
       const { note } = inputSchema.parse(rawInput);

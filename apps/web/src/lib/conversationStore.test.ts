@@ -135,6 +135,25 @@ describe("migrateStoredMessages", () => {
 
     expect(migrateStoredMessages(messages)).toEqual(messages);
   });
+
+  it("preserves a stored tool label", () => {
+    const messages: UiMessage[] = [
+      userMessage("t1", "Q"),
+      {
+        id: "tool-1",
+        turnId: "t1",
+        role: "assistant",
+        kind: "tool",
+        text: "",
+        status: "done",
+        toolName: "request_urgent_contact",
+        toolCallId: "call_1",
+        toolLabel: "Passing along your note",
+      },
+    ];
+
+    expect(migrateStoredMessages(messages)).toEqual(messages);
+  });
 });
 
 describe("active conversation storage", () => {

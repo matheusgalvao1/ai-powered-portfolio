@@ -128,6 +128,29 @@ describe("activity parts", () => {
     );
   });
 
+  it("keeps the server-supplied tool label", () => {
+    let messages = applyTool([userMessage("t1")], "t1", {
+      type: "tool",
+      name: "request_urgent_contact",
+      status: "started",
+      toolCallId: "call_1",
+      label: "Passing along your note",
+    });
+    messages = applyTool(messages, "t1", {
+      type: "tool",
+      name: "request_urgent_contact",
+      status: "completed",
+      toolCallId: "call_1",
+      label: "Passing along your note",
+    });
+
+    expect(messages.find((message) => message.kind === "tool")).toMatchObject({
+      toolName: "request_urgent_contact",
+      toolLabel: "Passing along your note",
+      status: "done",
+    });
+  });
+
   it("matches tool completion by call id, not just name", () => {
     let messages: UiMessage[] = [userMessage("t1")];
     messages = applyTool(messages, "t1", {
