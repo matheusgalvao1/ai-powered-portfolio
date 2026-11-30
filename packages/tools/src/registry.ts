@@ -2,6 +2,8 @@ import { z } from "zod";
 import type {
   RegisteredTool,
   TerminalToolKind,
+  ToolContext,
+  ToolModule,
   ToolOutcome,
   ToolSpec,
 } from "./types.js";
@@ -19,6 +21,9 @@ export type ToolRegistry = {
 
 export function createToolRegistry(tools: RegisteredTool[]): ToolRegistry {
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  if (byName.size !== tools.length) {
+    throw new Error("Duplicate tool name in registry");
+  }
 
   return {
     specs() {
@@ -64,4 +69,46 @@ export function createToolRegistry(tools: RegisteredTool[]): ToolRegistry {
       return byName.get(name)?.uiLabel;
     },
   };
+}
+
+// One prompt section per registered tool, already in its authored order. The
+// registry and the prompt are built from the same module list, so a tool can
+// never be advertised without being callable (or vice versa).
+export type ToolGuidanceSection = {
+  name: string;
+  order: number;
+  text: string;
+};
+
+export function guidanceSections(
+  modules: ToolModule[],
+): ToolGuidanceSection[] {
+  const available = new Set(modules.map(({ definition }) => definition.name));
+
+  return modules
+    .map(({ definition }) => {
+      const body =
+        typeof definition.guidance === "string"
+          ? definition.guidance
+          : definition.guidance(available);
+
+      // The heading is derived from the tool name rather than repeated inside
+      // the guidance, so a rename cannot leave a stale section title.
+      return {
+        name: definition.name,
+        order: definition.order,
+        text: `### ${definition.name}\n\n${body}`,
+      };
+    })
+    .sort(
+      (left, right) =>
+        left.order - right.order || left.name.localeCompare(right.name),
+    );
+}
+
+export function createToolRegistryFromModules(
+  modules: ToolModule[],
+  context: ToolContext,
+): ToolRegistry {
+  return createToolRegistry(modules.map((module) => module.create(context)));
 }

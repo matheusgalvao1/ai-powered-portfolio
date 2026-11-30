@@ -22,7 +22,9 @@ Each `/chat` request runs a hand-rolled agent loop (`@portfolio/agent`, 12-facto
 - **Bounded emptiness**: an empty tool-free response gets one retry with a system nudge; a second one fails the turn through the `max_steps` path.
 - **Truncation detection**: `stopReason` is captured per step. A `max_tokens` truncation completes with the partial text and logs a loud server-side warning; truncation isn't surfaced to the client yet by design.
 
-Tools (`@portfolio/tools`): `get_contact_information`, reading public contact settings from environment variables; `list_projects`, reading the generated `knowledge/portfolio.json` artifact (a fresh checkout has none, and the tool is then left out of the registry); `ask_user`, a terminal tool that asks a clarifying question with two to four options; and `request_urgent_contact`, which passes a confirmed note from the visitor to the owner through a private server-side channel. Every tool declares a required `uiLabel`, and the loop sends it with each tool event so the client shows that text instead of the raw tool name; the web keeps only a fallback map for older APIs. The question ends the turn: the client renders the options as buttons plus an Other row that focuses the chat composer for a free-text reply, then sends the visitor's choice as the next user message. The urgent-contact tool is registered only when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set, allows at most three notes per rolling ten minutes and ten total per conversation plus thirty total per client IP (no global cap), and exposes no channel, destination, or credential to the model. Background, experience, and skills come from the Notion-generated Markdown knowledge base; projects come from the curated allow list in `scripts/projects.config.ts`. Tool inputs are Zod-validated, unknown tools are rejected, execution errors become safe tool results (no stack traces), and tool calls per request are capped by `MAX_TOOL_CALLS`.
+Tools (`@portfolio/tools`): four tools cover contact details, projects, clarifying questions, and owner notifications. `apps/api/src/tools.ts` is the single roster: the callable registry and the prompt sections are both built from it, and each tool carries its own guidance, prompt order, and activity label. Per-tool dependencies, limits and degradation rules are documented in [`../../packages/tools/README.md`](../../packages/tools/README.md); inputs are Zod-validated, unknown tools are rejected, execution errors become safe tool results (no stack traces), and `MAX_TOOL_CALLS` caps each request.
+
+`ask_user` is terminal: the client renders its options as buttons plus an Other row that focuses the composer, then sends the visitor's choice as the next user message.
 
 ## Endpoints
 
@@ -86,10 +88,12 @@ src/
   middleware/cloudflareAccess.ts  Verifies Cloudflare Access JWTs for admin reads
   services/chatService.ts   Session/request ids, running the agent, recording the
                              turn, complete/error events — knows nothing about HTTP
-  agent.ts             Composition root: builds the tool registry, OpenRouter step,
-                        and loop deps from @portfolio/agent + @portfolio/tools
+  agent.ts             Composition root for the loop: OpenRouter step + loop deps
+  tools.ts             The tool roster: which tools this deployment exposes, and
+                       the prompt sections built from the same list
   sources.ts           Derives citable sources from the knowledge base's ## headings
-  prompt.ts            Builds the system prompt from prompts/system.md + the knowledge base
+  prompt.ts            Builds the system prompt from prompts/system.md, the
+                       knowledge base, and each registered tool's own guidance
   sessionStore.ts      SQLite (node:sqlite) adapter for sessions, messages,
                        tool calls, and usage
   postgresStore.ts     Standard PostgreSQL adapter used by production

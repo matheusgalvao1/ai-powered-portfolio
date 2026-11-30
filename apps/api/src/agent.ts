@@ -7,18 +7,8 @@ import {
   type ModelProvider,
   type UserAttachment,
 } from "@portfolio/agent";
-import {
-  createAskUserTool,
-  createGetContactInformationTool,
-  createListProjectsTool,
-  createRequestUrgentContactTool,
-  createToolRegistry,
-  createUrgentContactState,
-  type PortfolioProject,
-} from "@portfolio/tools";
-import { contactConfig, hasContactInformation } from "@portfolio/config";
 import type { ConversationMessage } from "@portfolio/shared";
-import { createUrgentContactNotifier } from "./notifier.js";
+import type { PortfolioToolset } from "./tools.js";
 
 type PortfolioAgentOptions = {
   systemPrompt: string;
@@ -33,17 +23,17 @@ type PortfolioAgentOptions = {
   temperature?: number;
   maxIterations: number;
   maxToolCalls: number;
-  // Undefined when knowledge/portfolio.json is absent or invalid; the tool is
-  // then left out of the registry entirely rather than answering empty.
-  projects?: PortfolioProject[] | undefined;
+  // The deployment's tool roster (apps/api/src/tools.ts). The system prompt is
+  // built from the same roster, so the model is never told about a tool that
+  // was not registered.
+  toolset: PortfolioToolset;
 };
 
 export type PortfolioAgentContext = {
   summary: string | null;
   messages: ConversationMessage[];
-  // The urgent-contact tool is scoped to one conversation and one client so
-  // it can enforce its per-chat and per-IP limits. Neither value reaches the
-  // model.
+  // Turn-scoped values for tools that enforce per-conversation and per-client
+  // limits. Neither reaches the model.
   sessionId: string;
   clientKey: string;
 };
@@ -60,41 +50,15 @@ export type PortfolioAgent = {
 };
 
 export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioAgent {
-  const baseTools = [
-    ...(hasContactInformation(contactConfig)
-      ? [createGetContactInformationTool(contactConfig)]
-      : []),
-    createAskUserTool(),
-    ...(options.projects ? [createListProjectsTool(options.projects)] : []),
-  ];
-
-  // Undefined when the notification channel is unconfigured: the tool is then
-  // absent from the registry, so the model never learns it exists.
-  const notifier = createUrgentContactNotifier();
-  // Shared across requests so the cross-conversation cooldown holds; the
-  // per-conversation flag is applied when the tool is built below.
-  const urgentContactState = createUrgentContactState();
-
   return {
     supportsPdfInput: options.supportsNativePdf,
     run(message, context, attachments, emit, signal) {
-      // The urgent-contact tool is built per turn because it is scoped to one
-      // conversation. Its description and input schema stay channel-agnostic:
-      // the destination and credential live only inside the notifier, never in
-      // the model's tool list, context, or result.
-      const registry = createToolRegistry([
-        ...baseTools,
-        ...(notifier
-          ? [
-              createRequestUrgentContactTool({
-                notifier,
-                state: urgentContactState,
-                sessionId: context.sessionId,
-                clientKey: context.clientKey,
-              }),
-            ]
-          : []),
-      ]);
+      // Built per turn: turn-scoped tools capture this conversation's ids, so
+      // two concurrent requests never share them.
+      const registry = options.toolset.createRegistry({
+        sessionId: context.sessionId,
+        clientKey: context.clientKey,
+      });
 
       const step = createOpenAICompatibleStep({
         provider: options.provider,

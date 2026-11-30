@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildVisitorNote,
-  createRequestUrgentContactTool,
+  createUrgentContactModule,
   createToolRegistry,
   createUrgentContactState,
   type UrgentContactNotifier,
@@ -27,13 +27,11 @@ function toolHarness({
   clientKey?: string;
   now?: () => number;
 } = {}) {
-  const tool = createRequestUrgentContactTool({
+  const tool = createUrgentContactModule({
     notifier: { send },
     state,
-    sessionId,
-    clientKey,
     now,
-  });
+  }).create({ sessionId, clientKey });
   return { tool, send, state };
 }
 
