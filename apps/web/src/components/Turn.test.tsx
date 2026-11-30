@@ -34,7 +34,8 @@ function buildTurn() {
       kind: "tool",
       text: "",
       status: "done",
-      toolName: "get_contact_information",
+      toolName: "search_content",
+      toolLabel: "Searching knowledge base",
       toolCallId: "call_1",
     },
     {
@@ -66,12 +67,12 @@ describe("Turn", () => {
 
     expect(html).toContain("Question?");
     expect(html).toContain("Let me check.");
-    expect(html).toContain("Looking up contact info");
+    expect(html).toContain("Searching knowledge base");
     expect(html).toContain("He is available.");
     expect(html.indexOf("Let me check.")).toBeLessThan(
-      html.indexOf("Looking up contact info"),
+      html.indexOf("Searching knowledge base"),
     );
-    expect(html.indexOf("Looking up contact info")).toBeLessThan(
+    expect(html.indexOf("Searching knowledge base")).toBeLessThan(
       html.indexOf("He is available."),
     );
   });
@@ -229,7 +230,7 @@ describe("Turn", () => {
     );
 
     expect(html).not.toContain("Let me check.");
-    expect(html).not.toContain("Looking up contact info");
+    expect(html).not.toContain("Searching knowledge base");
     expect(html).toContain("He is available.");
   });
 });
@@ -239,7 +240,7 @@ describe("ActivityRow", () => {
     const active = renderToStaticMarkup(
       <ActivityRow
         activity="tool"
-        label="Looking up contact info"
+        label="Searching knowledge base"
         active
         hasOrb={false}
         isCompact={false}
@@ -248,7 +249,7 @@ describe("ActivityRow", () => {
     const completed = renderToStaticMarkup(
       <ActivityRow
         activity="tool"
-        label="Looking up contact info"
+        label="Searching knowledge base"
         active={false}
         hasOrb={false}
         isCompact={false}
@@ -257,16 +258,16 @@ describe("ActivityRow", () => {
     const withOrb = renderToStaticMarkup(
       <ActivityRow
         activity="tool"
-        label="Looking up contact info"
+        label="Searching knowledge base"
         active
         hasOrb
         isCompact={false}
       />,
     );
 
-    expect(active).toContain('aria-label="Looking up contact info, in progress"');
+    expect(active).toContain('aria-label="Searching knowledge base, in progress"');
     expect(active).toContain("message-activity-tool");
-    expect(completed).toContain('aria-label="Looking up contact info, completed"');
+    expect(completed).toContain('aria-label="Searching knowledge base, completed"');
     expect(completed).toContain("message-activity-check");
     expect(withOrb).toContain("message-activity");
     expect(withOrb).toContain("message-activity-tool");

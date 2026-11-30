@@ -28,7 +28,7 @@ export type ToolDefinition = {
   // The heading itself is generated from `name`, so a rename cannot leave the
   // section title out of sync. A function form receives the names of the tools
   // registered alongside this one, for guidance that has to adapt (ask_user's
-  // urgent-contact exception, for example). Text ends with a blank line so
+  // notification exception, for example). Text ends with a blank line so
   // consecutive sections are separated.
   guidance: string | ((available: ReadonlySet<string>) => string);
   // Where this section appears in the prompt. Data tools come first, then
@@ -42,8 +42,8 @@ export type RegisteredTool = ToolDefinition & {
   execute: (input: unknown) => Promise<unknown> | unknown;
 };
 
-// Per-turn values some tools need. Neither reaches the model: urgent contact
-// uses them to scope its per-conversation and per-client limits.
+// Per-turn values some tools need. Neither reaches the model: owner
+// notifications use them to scope their per-conversation and per-client limits.
 export type ToolContext = {
   sessionId: string;
   clientKey: string;

@@ -114,16 +114,14 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          CONTENT_SOURCE="$GITHUB_WORKSPACE/private-content" pnpm sync:content
-          test -s knowledge/knowledge-base.md
-          test -s knowledge/content.sha
-          files="knowledge/knowledge-base.md"
           if [ -f scripts/sync-github.ts ]; then
             pnpm sync:github
             test -s knowledge/portfolio.json
-            files="$files knowledge/portfolio.json"
           fi
-          digest="$(cat $files | sha256sum | cut -d ' ' -f 1)"
+          CONTENT_SOURCE="$GITHUB_WORKSPACE/private-content" pnpm sync:content
+          test -s knowledge/knowledge-base.md
+          test -s knowledge/content.json
+          digest="$(cat knowledge/content.sha)"
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
           if [ "$digest" = "$LAST_DEPLOYED_KNOWLEDGE_SHA" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"

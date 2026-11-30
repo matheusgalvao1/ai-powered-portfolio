@@ -5,10 +5,10 @@ import express from "express";
 import { complete } from "@portfolio/agent";
 import { profile } from "@portfolio/shared";
 import { createPortfolioAgent } from "./agent.js";
-import { buildSystemPrompt } from "./prompt.js";
+import { buildProfileSection, buildSystemPrompt } from "./prompt.js";
 import { createPortfolioToolset } from "./tools.js";
-import { createUrgentContactNotifier } from "./notifier.js";
-import { loadPortfolioProjects } from "./portfolio.js";
+import { createOwnerNotifier } from "./notifier.js";
+import { loadContent } from "./content.js";
 import { createSessionStore } from "./sessionStore.js";
 import { createPostgresSessionStore } from "./postgresStore.js";
 import { createSqlBudgetLedger } from "./budget.js";
@@ -36,7 +36,7 @@ const apiDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRootDir = join(apiDir, "../..");
 
 const knowledgeBase = readFileSync(join(repoRootDir, "knowledge/knowledge-base.md"), "utf8");
-const projects = loadPortfolioProjects(join(repoRootDir, "knowledge/portfolio.json"));
+const content = loadContent(join(repoRootDir, "knowledge/content.json"));
 const contentShaPath = join(repoRootDir, "knowledge/content.sha");
 const contentSha = existsSync(contentShaPath)
   ? readFileSync(contentShaPath, "utf8").trim()
@@ -45,16 +45,16 @@ const contentSha = existsSync(contentShaPath)
 // The roster decides both what the model can call and which tool sections the
 // prompt carries, so the two can never drift.
 const toolset = createPortfolioToolset({
-  contact: profile.contact,
-  projects,
+  content,
   // Undefined when either Telegram setting is missing, which keeps the tool out
   // of the roster and out of the prompt.
-  notifier: createUrgentContactNotifier(),
+  notifier: createOwnerNotifier(),
 });
 
 const systemPrompt = buildSystemPrompt({
   systemPromptPath: join(apiDir, "prompts/system.md"),
   knowledgeBase,
+  profileSection: buildProfileSection(profile),
   toolSections: toolset.promptSections,
 });
 const summarizerPrompt = readFileSync(

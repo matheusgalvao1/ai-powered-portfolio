@@ -1,8 +1,9 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { PortfolioProject, UrgentContactNotifier } from "@portfolio/tools";
-import { buildSystemPrompt } from "./prompt.js";
+import { profile } from "@portfolio/shared";
+import type { ContentDocument, OwnerNotifier } from "@portfolio/tools";
+import { buildProfileSection, buildSystemPrompt } from "./prompt.js";
 import { createPortfolioToolset } from "./tools.js";
 
 const promptPath = join(
@@ -10,36 +11,39 @@ const promptPath = join(
   "../prompts/system.md",
 );
 
-const CONTACT = { email: "mailto:hello@example.com", linkedin: "", github: "" };
-const PROJECT: PortfolioProject = {
-  id: "demo",
-  name: "Demo",
-  summary: "A demo project",
-  stack: ["TypeScript"],
-  highlights: ["Does something useful"],
-  links: {},
-  featured: true,
-};
+const DOCUMENTS: ContentDocument[] = [
+  {
+    id: "projects/demo",
+    collection: "projects",
+    title: "Demo",
+    summary: "A demo project",
+    tags: ["TypeScript"],
+    aliases: [],
+    sections: [
+      { id: "overview", heading: "Overview", text: "A demo project." },
+      { id: "highlights", heading: "Highlights", text: "Does something useful." },
+    ],
+  },
+];
 const CONTEXT = { sessionId: "test-session", clientKey: "test-client" };
-const NOTIFIER: UrgentContactNotifier = { send: async () => true };
+const NOTIFIER: OwnerNotifier = { send: async () => true };
 
 type BuildOptions = {
-  contact?: boolean;
-  projects?: boolean;
-  urgent?: boolean;
+  content?: boolean;
+  notifications?: boolean;
 };
 
-function build({ contact = true, projects = true, urgent = true }: BuildOptions = {}) {
+function build({ content = true, notifications = true }: BuildOptions = {}) {
   const toolset = createPortfolioToolset({
-    contact: contact ? CONTACT : { email: "", linkedin: "", github: "" },
-    projects: projects ? [PROJECT] : undefined,
-    notifier: urgent ? NOTIFIER : undefined,
+    content: content ? DOCUMENTS : undefined,
+    notifier: notifications ? NOTIFIER : undefined,
   });
 
   return {
     prompt: buildSystemPrompt({
       systemPromptPath: promptPath,
       knowledgeBase: "Knowledge base body",
+      profileSection: buildProfileSection(profile),
       toolSections: toolset.promptSections,
     }),
     sectionNames: toolset.promptSections.map((section) => section.name),
@@ -48,9 +52,11 @@ function build({ contact = true, projects = true, urgent = true }: BuildOptions 
 }
 
 describe("buildSystemPrompt", () => {
-  it("inlines the knowledge base and leaves no placeholders behind", () => {
+  it("inlines the profile, the knowledge base, and no placeholders", () => {
     const { prompt } = build();
 
+    expect(prompt).toContain(profile.name);
+    expect(prompt).toContain(profile.contact.email);
     expect(prompt).toContain("Knowledge base body");
     expect(prompt).not.toContain("{{");
   });
@@ -59,10 +65,10 @@ describe("buildSystemPrompt", () => {
     const { prompt, registryNames } = build();
 
     expect(registryNames).toEqual([
-      "get_contact_information",
-      "list_projects",
+      "search_content",
+      "read_content",
       "ask_user",
-      "request_urgent_contact",
+      "notify_owner",
     ]);
 
     // Nothing else may add a tool section by hand: every ### heading is either
@@ -72,18 +78,11 @@ describe("buildSystemPrompt", () => {
   });
 
   it("keeps the prompt and the registry in agreement for every combination", () => {
-    // This is the invariant the old split between server.ts and agent.ts could
-    // not guarantee: the model is never told about a tool it cannot call, and
-    // no callable tool is missing its rules.
     const combinations: BuildOptions[] = [
       {},
-      { contact: false },
-      { projects: false },
-      { urgent: false },
-      { contact: false, projects: false },
-      { contact: false, urgent: false },
-      { projects: false, urgent: false },
-      { contact: false, projects: false, urgent: false },
+      { content: false },
+      { notifications: false },
+      { content: false, notifications: false },
     ];
 
     for (const options of combinations) {
@@ -92,44 +91,37 @@ describe("buildSystemPrompt", () => {
     }
   });
 
-  it("omits the contact section and tool when nothing is configured", () => {
-    const { prompt } = build({ contact: false });
+  it("omits the content tools when the corpus is unavailable", () => {
+    const { prompt } = build({ content: false });
 
-    expect(prompt).not.toContain("### get_contact_information");
-    expect(prompt).not.toContain("get_contact_information");
+    expect(prompt).not.toContain("### search_content");
+    expect(prompt).not.toContain("### read_content");
+    expect(prompt).not.toContain("search_content");
+    expect(prompt).not.toContain("read_content");
   });
 
-  it("omits the projects section when the artifact is unavailable", () => {
-    // Pointing the model at a tool the registry does not expose would make it
-    // call into a guaranteed error.
-    const { prompt } = build({ projects: false });
+  it("omits notify_owner when the channel is not configured", () => {
+    const { prompt } = build({ notifications: false });
 
-    expect(prompt).not.toContain("### list_projects");
-    expect(prompt).not.toContain("list_projects");
+    expect(prompt).not.toContain("### notify_owner");
+    expect(prompt).not.toContain("notify_owner");
   });
 
-  it("omits the urgent-contact section when Telegram is not configured", () => {
-    const { prompt } = build({ urgent: false });
-
-    expect(prompt).not.toContain("### request_urgent_contact");
-    expect(prompt).not.toContain("request_urgent_contact");
-  });
-
-  it("keeps ask_user and only mentions the urgent confirmation when available", () => {
-    expect(build({ urgent: true }).prompt).toContain(
-      "urgent-contact confirmation below",
+  it("keeps ask_user and only mentions the notification confirmation when available", () => {
+    expect(build({ notifications: true }).prompt).toContain(
+      "notification confirmation below",
     );
-    const withoutUrgent = build({ urgent: false }).prompt;
-    expect(withoutUrgent).toContain("### ask_user");
-    expect(withoutUrgent).not.toContain("urgent-contact confirmation");
+    const withoutNotifications = build({ notifications: false }).prompt;
+    expect(withoutNotifications).toContain("### ask_user");
+    expect(withoutNotifications).not.toContain("notification confirmation");
   });
 
-  it("adapts the urgent-contact fallback to whether contact details exist", () => {
-    expect(build({ contact: true, urgent: true }).prompt).toContain(
-      "point them to Matheus's public contact details",
-    );
-    const withoutContact = build({ contact: false, urgent: true }).prompt;
-    expect(withoutContact).toContain("cannot share another way to reach him");
-    expect(withoutContact).not.toContain("get_contact_information");
+  it("states that there are no contact links when none are configured", () => {
+    const section = buildProfileSection({
+      ...profile,
+      contact: { email: "", linkedin: "", github: "" },
+    });
+
+    expect(section).toContain("No public contact links are configured");
   });
 });

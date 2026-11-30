@@ -37,6 +37,8 @@ service.
 - `knowledge/knowledge-base.md` is private, synced from the
   `matheusgalvao1/portfolio-content` repository, and gitignored. Do not commit
   it or expose its contents in logs or responses.
+- `knowledge/content.json` and `knowledge/content.sha` are generated from the
+  same private checkout and are also gitignored. Do not commit them.
 
 ## API and data conventions
 

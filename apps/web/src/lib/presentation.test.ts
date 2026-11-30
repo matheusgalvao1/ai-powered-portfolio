@@ -45,6 +45,7 @@ function toolPart(
     text: "",
     status,
     toolName: name,
+    toolLabel: "Searching knowledge base",
     toolCallId: id,
   };
 }
@@ -62,7 +63,7 @@ describe("presentTurn timeline", () => {
     const turn = turnFrom([
       userMessage("t1"),
       textPart("t1", "m1", "Let me check.", "done", false),
-      toolPart("t1", "call_1", "get_contact_information", "done"),
+      toolPart("t1", "call_1", "search_content", "done"),
       textPart("t1", "m2", "He is available.", "done", true),
     ]);
 
@@ -74,7 +75,7 @@ describe("presentTurn timeline", () => {
       "text",
     ]);
     expect(view.blocks[1]).toMatchObject({
-      label: "Looking up contact info",
+      label: "Searching knowledge base",
       active: false,
     });
     expect(view.blocks[2]).toMatchObject({
@@ -94,7 +95,7 @@ describe("presentTurn timeline", () => {
         text: "",
         status: "done",
       },
-      toolPart("t1", "call_1", "get_contact_information", "done"),
+      toolPart("t1", "call_1", "search_content", "done"),
       textPart("t1", "m2", "Answer.", "done", true),
     ]);
 
@@ -105,7 +106,7 @@ describe("presentTurn timeline", () => {
       "text",
     ]);
     expect(view.blocks[0]).toMatchObject({
-      label: "Looking up contact info",
+      label: "Searching knowledge base",
     });
   });
 
@@ -132,7 +133,7 @@ describe("presentTurn timeline", () => {
   });
 
   it("prefers the server-supplied tool label", () => {
-    const part = toolPart("t1", "call_1", "request_urgent_contact", "done");
+    const part = toolPart("t1", "call_1", "notify_owner", "done");
     part.toolLabel = "Passing along your note";
     const turn = turnFrom([userMessage("t1"), part]);
 
@@ -150,7 +151,7 @@ describe("presentTurn status", () => {
     const turn = turnFrom([
       userMessage("t1"),
       textPart("t1", "m1", "Let me check.", "done", false),
-      toolPart("t1", "call_1", "get_contact_information", "streaming"),
+      toolPart("t1", "call_1", "search_content", "streaming"),
     ]);
 
     const view = presentTurn(turn, "status");
@@ -158,7 +159,7 @@ describe("presentTurn status", () => {
     expect(view.blocks).toHaveLength(1);
     expect(view.blocks[0]).toMatchObject({
       kind: "activity",
-      label: "Looking up contact info",
+      label: "Searching knowledge base",
       active: true,
     });
   });
@@ -167,7 +168,7 @@ describe("presentTurn status", () => {
     const turn = turnFrom([
       userMessage("t1"),
       textPart("t1", "m1", "Narration.", "done", false),
-      toolPart("t1", "call_1", "get_contact_information", "done"),
+      toolPart("t1", "call_1", "search_content", "done"),
       textPart("t1", "m2", "He is available.", "streaming", false),
     ]);
 
@@ -184,7 +185,7 @@ describe("presentTurn status", () => {
     const turn = turnFrom([
       userMessage("t1"),
       textPart("t1", "m1", "Narration.", "done", false),
-      toolPart("t1", "call_1", "get_contact_information", "done"),
+      toolPart("t1", "call_1", "search_content", "done"),
       textPart("t1", "m2", "Answer.", "done", true),
     ]);
 
@@ -236,11 +237,8 @@ describe("presentTurn status", () => {
 });
 
 describe("toolLabel", () => {
-  it("uses a human label for known tools and a safe fallback otherwise", () => {
-    expect(toolLabel("get_contact_information")).toBe(
-      "Looking up contact info",
-    );
-    expect(toolLabel("some_future_tool")).toBe("Using some_future_tool");
+  it("falls back to the raw name when no server label is present", () => {
+    expect(toolLabel("search_content")).toBe("Using search_content");
     expect(toolLabel(undefined)).toBe("Using a tool");
   });
 });

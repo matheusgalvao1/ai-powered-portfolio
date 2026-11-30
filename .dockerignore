@@ -13,3 +13,6 @@ Dockerfile
 fly.toml
 docs
 private-content
+knowledge/learning-paths.json
+knowledge/portfolio.json
+content.example

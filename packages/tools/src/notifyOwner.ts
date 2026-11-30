@@ -6,7 +6,7 @@ import type { ToolContext, ToolDefinition, ToolModule } from "./types.js";
 // description and schema, so neither may name the delivery channel or accept a
 // destination as input — the visitor cannot redirect the note, and the model
 // cannot describe the channel to the visitor.
-export type UrgentContactNotifier = {
+export type OwnerNotifier = {
   // Resolves true only when the note was delivered. The notifier owns failure
   // handling: it must never throw, and its errors/logs must never carry the
   // destination, a credential, or a provider URL.
@@ -23,13 +23,13 @@ type ChatUsage = {
 // Process-local, like the rate limiter: a restart clears the counters, and
 // each API instance would enforce its own. There is deliberately no global
 // limit; the bounds are per conversation and per client IP.
-export type UrgentContactState = {
+export type NotifyOwnerState = {
   chats: Map<string, ChatUsage>;
   ipTotals: Map<string, number>;
   nextReservationId: number;
 };
 
-export function createUrgentContactState(): UrgentContactState {
+export function createNotifyOwnerState(): NotifyOwnerState {
   return { chats: new Map(), ipTotals: new Map(), nextReservationId: 0 };
 }
 
@@ -65,7 +65,7 @@ export function buildVisitorNote(note: string): string {
 
 // What the model gets back. Reasons are safe to describe to the visitor;
 // retryAfterSeconds is a rough guide for the conversation rate limit.
-export type UrgentContactResult =
+export type NotifyOwnerResult =
   | { notified: true }
   | {
       notified: false;
@@ -74,7 +74,7 @@ export type UrgentContactResult =
     };
 
 const definition: ToolDefinition = {
-  name: "request_urgent_contact",
+  name: "notify_owner",
   description:
     "Pass along a short note from the visitor to the site owner when the visitor " +
     "wants a prompt reply. Call this only after the visitor explicitly confirms " +
@@ -82,40 +82,21 @@ const definition: ToolDefinition = {
     "pass along — ask them for the note first if it is missing. Use the visitor's " +
     "own words.",
   uiLabel: "Passing along your note",
-  // Where the model sends the visitor when delivery is unavailable depends on
-  // whether a public contact tool exists at all.
-  guidance: (available) => {
-    const fallback = available.has("get_contact_information")
-      ? "point them to Matheus's public contact details"
-      : "say you cannot share another way to reach him";
-
-    return (
-      [
-        "- When a visitor asks to reach Matheus urgently, first decide whether their message already contains a note worth sending: something specific Matheus could act on, such as who they are, the role or topic, and what they want. If it only says they need to reach him, ask one short plain-text question for the missing detail — \"What would you like me to pass along to Matheus?\" — and end your turn. Do not use ask_user for an open-ended message; it is for choosing between options. If their message is already a clear note, do not ask for it again.",
-        "- Once the note is clear, use ask_user to confirm before notifying: ask \"Ready for me to pass your note along to Matheus?\" with options \"Yes, pass it along\" and \"No, not now\". Only after an explicit yes in the visitor's latest message, call request_urgent_contact with the note in the visitor's own words — no greeting or commentary from you, no details they did not say. If they have already explicitly confirmed, call it directly. Never call it because you judged a message urgent, and do not call it more than once for the same note.",
-        "- After a notification attempt, report the result precisely:",
-        "  - `notified: true`: say the note was passed along.",
-        "  - `reason: \"chat_limit\"`: this conversation has reached its limit for notes; do not offer to send more.",
-        "  - `reason: \"chat_rate_limited\"`: too many notes in a short time; ask them to try again in a few minutes. Treat `retryAfterSeconds` as a rough guide; never promise an exact time or mention a limit, window, or channel.",
-        `  - \`reason: "ip_limit"\`: this network has reached its limit for notes; ${fallback}.`,
-        `  - \`reason: "failed"\`: say it could not be sent; ${fallback}.`,
-        "  Never describe, guess, or repeat how Matheus is contacted, where the note is delivered, or any delivery details.",
-        "",
-      ].join("\n") +
-      "\n"
-    );
-  },
+  guidance:
+    "- When a visitor asks to reach Matheus urgently, first decide whether their message already contains a note worth sending: something specific Matheus could act on, such as who they are, the role or topic, and what they want. If it only says they need to reach him, ask one short plain-text question for the missing detail — \"What would you like me to pass along to Matheus?\" — and end your turn. Do not use ask_user for an open-ended message; it is for choosing between options. If their message is already a clear note, do not ask for it again.\n" +
+    "- Once the note is clear, use ask_user to confirm before notifying: ask \"Ready for me to pass your note along to Matheus?\" with options \"Yes, pass it along\" and \"No, not now\". Only after an explicit yes in the visitor's latest message, call notify_owner with the note in the visitor's own words — no greeting or commentary from you, no details they did not say. If they have already explicitly confirmed, call it directly. Never call it because you judged a message urgent, and do not call it more than once for the same note.\n" +
+    "- After a notification attempt, report the result precisely: `notified: true` means the note was passed along. `chat_limit` means this conversation has reached its limit for notes, so do not offer to send more. `chat_rate_limited` means too many notes in a short time; ask them to try again in a few minutes, treat `retryAfterSeconds` as a rough guide, and never promise an exact time or mention a limit, window, or channel. `ip_limit` means this network has reached its limit for notes; say the note could not be sent. `failed` means it could not be sent. Never describe, guess, or repeat how Matheus is contacted, where the note is delivered, or any delivery details.\n\n",
   order: 60,
   inputSchema,
 };
 
-export function createUrgentContactModule({
+export function createNotifyOwnerModule({
   notifier,
   state,
   now = Date.now,
 }: {
-  notifier: UrgentContactNotifier;
-  state: UrgentContactState;
+  notifier: OwnerNotifier;
+  state: NotifyOwnerState;
   now?: () => number;
 }): ToolModule {
   return {

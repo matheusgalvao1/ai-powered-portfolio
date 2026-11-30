@@ -39,14 +39,14 @@ const definition: ToolDefinition = {
     "the chat composer, so do not add one yourself. Calling it ends your turn; " +
     "the visitor's selection arrives as their next message.",
   uiLabel: "Asking a question",
-  // The urgent-contact confirmation is the one exception to "questions only
+  // The notification confirmation is the one exception to "questions only
   // for ambiguity", so it is mentioned only when that tool exists.
   guidance: (available) =>
     "- Use ask_user to ask a question with two to four short options when the " +
     "visitor's request is genuinely ambiguous, for example which project, role, " +
     "or time period they mean" +
-    (available.has("request_urgent_contact")
-      ? "; the only other allowed use is the urgent-contact confirmation below"
+    (available.has("notify_owner")
+      ? "; the only other allowed use is the notification confirmation below"
       : "") +
     ". Ask one question; do not use it for small talk or anything the knowledge " +
     "base already answers. Calling it ends your turn, and the visitor's choice " +

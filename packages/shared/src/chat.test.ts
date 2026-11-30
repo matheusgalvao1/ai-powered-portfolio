@@ -191,14 +191,14 @@ describe("ChatStreamEventSchema", () => {
   it("carries tool call ids without exposing arguments or results", () => {
     const result = ChatStreamEventSchema.safeParse({
       type: "tool",
-      name: "get_contact_information",
+      name: "search_content",
       status: "started",
       toolCallId: "call_1",
     });
     expect(result.success).toBe(true);
     const withExtras = ChatStreamEventSchema.safeParse({
       type: "tool",
-      name: "get_contact_information",
+      name: "search_content",
       status: "started",
       arguments: { secret: true },
     });

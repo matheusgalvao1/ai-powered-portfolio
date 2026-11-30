@@ -2,17 +2,11 @@ import type { TurnGroup, UiMessage } from "./chatTurns.js";
 
 export type PresentationMode = "timeline" | "status";
 
-// Fallback labels for older APIs whose tool events did not carry a label.
-// New tools declare `uiLabel` in @portfolio/tools; do not add entries here.
-const TOOL_LABELS: Record<string, string> = {
-  get_contact_information: "Looking up contact info",
-};
-
+// Tool events carry a server-supplied label (each tool declares `uiLabel` in
+// @portfolio/tools). This is only the fallback for old events or an unknown
+// tool, so the client keeps no per-tool knowledge.
 export function toolLabel(name: string | undefined): string {
-  if (!name) {
-    return "Using a tool";
-  }
-  return TOOL_LABELS[name] ?? `Using ${name}`;
+  return name ? `Using ${name}` : "Using a tool";
 }
 
 export type PresentedBlock =

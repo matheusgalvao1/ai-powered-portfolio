@@ -306,7 +306,7 @@ describe("createSessionStore", () => {
   it("appends tool calls with per-session ordering", async () => {
     const { store } = makeStore();
     await store.appendToolCall(UUID, "example_tool", "{}", '{"ok":true}');
-    await store.appendToolCall(OTHER_UUID, "get_contact_information", "{}", "{}");
+    await store.appendToolCall(OTHER_UUID, "search_content", "{}", "{}");
 
     // Ordering is internal; here we just assert no error and independent seq.
     // Phase 2 wires these into the agent loop and reads them back.

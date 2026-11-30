@@ -69,18 +69,18 @@ jobs:
       - name: Generate private knowledge base and portfolio artifact
         id: sync-knowledge
         run: |
-          CONTENT_SOURCE="$GITHUB_WORKSPACE/private-content" pnpm sync:content
           pnpm sync:github
-          # One digest covers both generated inputs, so a projects-only change
-          # still counts as new content for the hourly refresh workflow.
-          digest="$(cat knowledge/knowledge-base.md knowledge/portfolio.json | sha256sum | cut -d ' ' -f 1)"
+          CONTENT_SOURCE="$GITHUB_WORKSPACE/private-content" pnpm sync:content
+          # sync:content owns the digest over the knowledge base and the corpus,
+          # so a projects-only change still counts as new content.
+          digest="$(cat knowledge/content.sha)"
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Validate generated content
         run: |
           test -s knowledge/knowledge-base.md
+          test -s knowledge/content.json
           test -s knowledge/content.sha
-          test -s knowledge/portfolio.json
 
       - name: Validate API image build (manual dry run only)
         if: github.event_name == 'workflow_dispatch'

@@ -1,17 +1,17 @@
 import { telegramConfig } from "@portfolio/config";
-import type { UrgentContactNotifier } from "@portfolio/tools";
+import type { OwnerNotifier } from "@portfolio/tools";
 
 const TELEGRAM_API = "https://api.telegram.org";
 const DELIVERY_TIMEOUT_MS = 5_000;
 
-// Adapter between the channel-agnostic request_urgent_contact tool and the
+// Adapter between the channel-agnostic notify_owner tool and the
 // owner's private notification channel. The credential and destination live
 // only in this closure: they are never part of the tool spec, a model message,
 // or a result, and neither is written to logs or thrown to the registry.
-export function createUrgentContactNotifier(
+export function createOwnerNotifier(
   config: { botToken?: string | undefined; chatId?: string | undefined } = telegramConfig,
   fetchImpl: typeof fetch = fetch,
-): UrgentContactNotifier | undefined {
+): OwnerNotifier | undefined {
   const { botToken, chatId } = config;
   if (!botToken || !chatId) {
     return undefined;
