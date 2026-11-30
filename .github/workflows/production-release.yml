@@ -76,6 +76,10 @@ jobs:
           # so a projects-only change still counts as new content.
           digest="$(cat knowledge/content.sha)"
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+        env:
+          # Authenticate the GitHub API calls; the shared runner IP exhausts the
+          # unauthenticated 60/hour limit quickly.
+          GITHUB_SYNC_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Validate generated content
         run: |
