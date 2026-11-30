@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { contentArtifactSchema } from "@portfolio/tools";
@@ -98,9 +98,13 @@ const digest = createHash("sha256")
   .update(content)
   .digest("hex");
 
-writeFileSync(join(repoRootDir, "knowledge/knowledge-base.md"), knowledge);
-writeFileSync(join(repoRootDir, "knowledge/content.json"), content);
-writeFileSync(join(repoRootDir, "knowledge/content.sha"), `${digest}\n`);
+// The directory is gitignored and may not exist in a fresh checkout, since
+// every file in it is generated.
+const knowledgeDir = join(repoRootDir, "knowledge");
+mkdirSync(knowledgeDir, { recursive: true });
+writeFileSync(join(knowledgeDir, "knowledge-base.md"), knowledge);
+writeFileSync(join(knowledgeDir, "content.json"), content);
+writeFileSync(join(knowledgeDir, "content.sha"), `${digest}\n`);
 
 const collections = new Map<string, number>();
 for (const document of artifact.documents) {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -137,6 +137,9 @@ async function main() {
   const artifact = portfolioArtifactSchema.parse({ version: 1, projects: ordered });
   const json = `${JSON.stringify(artifact, null, 2)}\n`;
 
+  // The directory is gitignored and may not exist in a fresh checkout, since
+  // every file in it is generated.
+  mkdirSync(dirname(outputPath), { recursive: true });
   writeFileSync(outputPath, json);
   const digest = createHash("sha256").update(json).digest("hex");
 
