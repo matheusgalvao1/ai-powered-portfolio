@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { RegisteredTool } from "./types.js";
+import type { ToolContext, ToolDefinition, ToolModule } from "./types.js";
 
 // Projects are curated, not scraped at request time: `scripts/sync-github.ts`
 // merges the allow list in `scripts/projects.config.ts` with public GitHub
@@ -33,10 +33,29 @@ export const portfolioArtifactSchema = z.object({
 const MAX_LIMIT = 10;
 const DEFAULT_LIMIT = 5;
 
-const listProjectsInputSchema = z.object({
+const inputSchema = z.object({
   skill: z.string().trim().min(1).optional(),
   limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
 });
+
+const definition: ToolDefinition = {
+  name: "list_projects",
+  description:
+    "List a few of Matheus's projects, optionally filtered by a skill or technology. " +
+    "Use it when someone asks what he has built, wants examples of his work, or asks " +
+    "whether he has experience with a specific technology. Returns a summary, stack, " +
+    "highlights and links for each project.",
+  uiLabel: "Reviewing projects",
+  guidance:
+    "### list_projects\n\n" +
+    "- Use list_projects when someone asks what Matheus has built, wants examples " +
+    "of his work, or asks whether he has experience with a specific technology; " +
+    "pass `skill` for that technology. If it returns no match, say you do not " +
+    "have a project that matches instead of guessing. Do not list every project " +
+    "unprompted.\n\n",
+  order: 20,
+  inputSchema,
+};
 
 // Match on the fields a question about experience could reasonably refer to.
 // Deliberately substring-only: no alias table, so "k8s" does not match
@@ -53,43 +72,39 @@ function mentions(project: PortfolioProject, needle: string): boolean {
   return fields.some((field) => field.toLowerCase().includes(needle));
 }
 
-export function createListProjectsTool(
+export function createProjectsModule(
   projects: PortfolioProject[],
-): RegisteredTool {
+): ToolModule {
   return {
-    name: "list_projects",
-    uiLabel: "Reviewing projects",
-    description:
-      "List a few of Matheus's projects, optionally filtered by a skill or technology. " +
-      "Use it when someone asks what he has built, wants examples of his work, or asks " +
-      "whether he has experience with a specific technology. Returns a summary, stack, " +
-      "highlights and links for each project.",
-    inputSchema: listProjectsInputSchema,
-    execute: (rawInput) => {
-      const { skill, limit = DEFAULT_LIMIT } = listProjectsInputSchema.parse(
-        rawInput ?? {},
-      );
-      const needle = skill?.toLowerCase();
+    definition,
+    create: (_context: ToolContext) => ({
+      ...definition,
+      execute: (rawInput) => {
+        const { skill, limit = DEFAULT_LIMIT } = inputSchema.parse(
+          rawInput ?? {},
+        );
+        const needle = skill?.toLowerCase();
 
-      // Artifact order is already curated (featured first), so filtering and
-      // slicing preserves the intended ranking.
-      const matches = projects.filter(
-        (project) => needle === undefined || mentions(project, needle),
-      );
+        // Artifact order is already curated (featured first), so filtering and
+        // slicing preserves the intended ranking.
+        const matches = projects.filter(
+          (project) => needle === undefined || mentions(project, needle),
+        );
 
-      return {
-        query: skill ?? null,
-        totalMatches: matches.length,
-        projects: matches.slice(0, limit).map((project) => ({
-          id: project.id,
-          name: project.name,
-          summary: project.summary,
-          stack: project.stack,
-          highlights: project.highlights,
-          links: project.links,
-        })),
-      };
-    },
+        return {
+          query: skill ?? null,
+          totalMatches: matches.length,
+          projects: matches.slice(0, limit).map((project) => ({
+            id: project.id,
+            name: project.name,
+            summary: project.summary,
+            stack: project.stack,
+            highlights: project.highlights,
+            links: project.links,
+          })),
+        };
+      },
+    }),
   };
 }
 

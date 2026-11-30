@@ -1,11 +1,11 @@
 import { z } from "zod";
-import type { RegisteredTool } from "./types.js";
+import type { ToolContext, ToolDefinition, ToolModule } from "./types.js";
 
-// Committed content, not a generated artifact: this export is the only copy of
-// what Matheus authored at CodeSignal, so it ships with the API image and is
-// edited by hand when the catalogue changes. Tools read it from memory and
-// return projections, so a path's full text never enters a prompt unless the
-// model asks for that specific path.
+// The catalogue is a generated artifact, not source: `scripts/sync-learning-
+// paths.ts` copies it from the private portfolio-content repository into
+// knowledge/learning-paths.json (gitignored, copied into the API image). Tools
+// read it from memory and return projections, so a path's full text never
+// enters a prompt unless the model asks for that specific path.
 const courseSchema = z.object({
   title: z.string().min(1),
   prodLink: z.string().url(),
@@ -183,102 +183,132 @@ function resolvePath(
   );
 }
 
-export function createListLearningPathsTool(
+const listDefinition: ToolDefinition = {
+  name: "list_learning_paths",
+  description:
+    "List the learning paths Matheus designed and wrote for CodeSignal, optionally " +
+    "filtered by a free-text query or by level, target job and tool. Returns a " +
+    "compact index: title, level, target job, course count, short description, " +
+    "topics and public link. Use get_learning_path_details for the full path.",
+  uiLabel: "Reviewing learning paths",
+  guidance:
+    "### list_learning_paths\n\n" +
+    "- Use list_learning_paths when someone asks what Matheus has taught, what " +
+    "curriculum he designed, or whether a topic appears in his teaching. Learning " +
+    "paths are CodeSignal curriculum he authored: describe them as teaching " +
+    "material he designed and wrote, not as client projects, and never claim " +
+    "learner outcomes, completion numbers, or ratings. Do not enumerate paths " +
+    "unless the question needs it.\n\n",
+  order: 30,
+  inputSchema: listInputSchema,
+};
+
+const detailsDefinition: ToolDefinition = {
+  name: "get_learning_path_details",
+  description:
+    "Return one CodeSignal learning path in full: what it teaches, what learners " +
+    "build, its topics and tools, and every course with its summary and link. Use " +
+    "the id from list_learning_paths, and only when that specific path matters to " +
+    "the question.",
+  uiLabel: "Reading a learning path",
+  guidance:
+    "### get_learning_path_details\n\n" +
+    "- Use get_learning_path_details with an id from list_learning_paths to read " +
+    "one path in full, including its courses. Do not read paths the visitor did " +
+    "not ask about.\n\n",
+  order: 40,
+  inputSchema: detailsInputSchema,
+};
+
+export function createListLearningPathsModule(
   paths: LearningPath[],
-): RegisteredTool {
+): ToolModule {
   return {
-    name: "list_learning_paths",
-    description:
-      "List the learning paths Matheus designed and wrote for CodeSignal, optionally " +
-      "filtered by a free-text query or by level, target job and tool. Returns a " +
-      "compact index: title, level, target job, course count, short description, " +
-      "topics and public link. Use get_learning_path_details for the full path.",
-    uiLabel: "Reviewing learning paths",
-    inputSchema: listInputSchema,
-    execute: (rawInput) => {
-      const input = listInputSchema.parse(rawInput ?? {});
-      const tokens = input.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-      const targetJob = input.targetJob?.toLowerCase();
-      const tool = input.tool?.toLowerCase();
+    definition: listDefinition,
+    create: (_context: ToolContext) => ({
+      ...listDefinition,
+      execute: (rawInput) => {
+        const input = listInputSchema.parse(rawInput ?? {});
+        const tokens =
+          input.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+        const targetJob = input.targetJob?.toLowerCase();
+        const tool = input.tool?.toLowerCase();
 
-      const matches = paths
-        .filter((path) => {
-          if (!input.includeDeprecated && path.status === "deprecated") {
-            return false;
-          }
-          if (input.level && path.level.toLowerCase() !== input.level) {
-            return false;
-          }
-          if (
-            targetJob &&
-            !path.targetJob.toLowerCase().includes(targetJob)
-          ) {
-            return false;
-          }
-          if (
-            tool &&
-            !path.tools.some((entry) => entry.toLowerCase().includes(tool))
-          ) {
-            return false;
-          }
-          const body = bodyText(path);
-          return tokens.every((token) => body.includes(token));
-        })
-        .map((path) => ({ path, score: score(path, tokens, bodyText(path)) }))
-        .sort((left, right) => {
-          if (right.score !== left.score) {
-            return right.score - left.score;
-          }
-          return left.path.title.localeCompare(right.path.title);
-        });
+        const matches = paths
+          .filter((path) => {
+            if (!input.includeDeprecated && path.status === "deprecated") {
+              return false;
+            }
+            if (input.level && path.level.toLowerCase() !== input.level) {
+              return false;
+            }
+            if (
+              targetJob &&
+              !path.targetJob.toLowerCase().includes(targetJob)
+            ) {
+              return false;
+            }
+            if (
+              tool &&
+              !path.tools.some((entry) => entry.toLowerCase().includes(tool))
+            ) {
+              return false;
+            }
+            const body = bodyText(path);
+            return tokens.every((token) => body.includes(token));
+          })
+          .map((path) => ({ path, score: score(path, tokens, bodyText(path)) }))
+          .sort((left, right) => {
+            if (right.score !== left.score) {
+              return right.score - left.score;
+            }
+            return left.path.title.localeCompare(right.path.title);
+          });
 
-      return {
-        query: input.query ?? null,
-        totalMatches: matches.length,
-        returned: Math.min(matches.length, input.limit ?? LIST_LIMIT_DEFAULT),
-        paths: matches
-          .slice(0, input.limit ?? LIST_LIMIT_DEFAULT)
-          .map(({ path }) => ({
-            id: path.id,
-            title: path.title,
-            level: path.level,
-            targetJob: path.targetJob,
-            status: path.status,
-            courseCount: path.courseCount,
-            description: truncate(path.summary, DESCRIPTION_MAX),
-            topics: path.topics.slice(0, 8),
-            url: path.url,
-          })),
-      };
-    },
+        return {
+          query: input.query ?? null,
+          totalMatches: matches.length,
+          returned: Math.min(matches.length, input.limit ?? LIST_LIMIT_DEFAULT),
+          paths: matches
+            .slice(0, input.limit ?? LIST_LIMIT_DEFAULT)
+            .map(({ path }) => ({
+              id: path.id,
+              title: path.title,
+              level: path.level,
+              targetJob: path.targetJob,
+              status: path.status,
+              courseCount: path.courseCount,
+              description: truncate(path.summary, DESCRIPTION_MAX),
+              topics: path.topics.slice(0, 8),
+              url: path.url,
+            })),
+        };
+      },
+    }),
   };
 }
 
-export function createGetLearningPathDetailsTool(
+export function createGetLearningPathDetailsModule(
   paths: LearningPath[],
-): RegisteredTool {
+): ToolModule {
   return {
-    name: "get_learning_path_details",
-    description:
-      "Return one CodeSignal learning path in full: what it teaches, what learners " +
-      "build, its topics and tools, and every course with its summary and link. Use " +
-      "the id from list_learning_paths, and only when that specific path matters to " +
-      "the question.",
-    uiLabel: "Reading a learning path",
-    inputSchema: detailsInputSchema,
-    execute: (rawInput) => {
-      const { pathId } = detailsInputSchema.parse(rawInput ?? {});
-      const path = resolvePath(paths, pathId);
+    definition: detailsDefinition,
+    create: (_context: ToolContext) => ({
+      ...detailsDefinition,
+      execute: (rawInput) => {
+        const { pathId } = detailsInputSchema.parse(rawInput ?? {});
+        const path = resolvePath(paths, pathId);
 
-      if (!path) {
-        return {
-          found: false,
-          message:
-            "No learning path matches that id. Call list_learning_paths to find the right one.",
-        };
-      }
+        if (!path) {
+          return {
+            found: false,
+            message:
+              "No learning path matches that id. Call list_learning_paths to find the right one.",
+          };
+        }
 
-      return { found: true, path };
-    },
+        return { found: true, path };
+      },
+    }),
   };
 }

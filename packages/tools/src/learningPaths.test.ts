@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
-  createGetLearningPathDetailsTool,
-  createListLearningPathsTool,
+  createGetLearningPathDetailsModule,
+  createListLearningPathsModule,
   parseLearningPaths,
   type LearningPath,
 } from "./learningPaths.js";
+import type { RegisteredTool } from "./types.js";
+
+const CONTEXT = { sessionId: "test-session", clientKey: "test-client" };
+const listPaths = (paths: LearningPath[]) =>
+  createListLearningPathsModule(paths).create(CONTEXT);
+const pathDetails = (paths: LearningPath[]) =>
+  createGetLearningPathDetailsModule(paths).create(CONTEXT);
 
 function path(overrides: Partial<LearningPath> = {}): LearningPath {
   return {
@@ -80,7 +87,7 @@ type Listed = {
 };
 
 async function list(
-  tool: ReturnType<typeof createListLearningPathsTool>,
+  tool: RegisteredTool,
   input: unknown = {},
 ): Promise<Listed> {
   return (await tool.execute(input)) as Listed;
@@ -88,7 +95,7 @@ async function list(
 
 describe("list_learning_paths", () => {
   it("hides deprecated paths by default and can include them", async () => {
-    const tool = createListLearningPathsTool(paths);
+    const tool = listPaths(paths);
 
     expect((await list(tool)).paths.map((entry) => entry.id)).not.toContain(
       "deprecated-sagemaker",
@@ -101,7 +108,7 @@ describe("list_learning_paths", () => {
   });
 
   it("filters on every query token across title, topics, tools and course copy", async () => {
-    const tool = createListLearningPathsTool(paths);
+    const tool = listPaths(paths);
 
     expect((await list(tool, { query: "langchain" })).paths).toMatchObject([
       { id: "langchain-python" },
@@ -117,7 +124,7 @@ describe("list_learning_paths", () => {
   });
 
   it("filters by level, target job and tool", async () => {
-    const tool = createListLearningPathsTool(paths);
+    const tool = listPaths(paths);
 
     expect((await list(tool, { level: "advanced" })).paths).toMatchObject([
       { id: "claude-code-data-viz" },
@@ -129,7 +136,7 @@ describe("list_learning_paths", () => {
   });
 
   it("ranks title/topic matches above a passing mention", async () => {
-    const ranked = await list(createListLearningPathsTool(paths), {
+    const ranked = await list(listPaths(paths), {
       query: "claude code",
     });
 
@@ -142,7 +149,7 @@ describe("list_learning_paths", () => {
   });
 
   it("caps results and reports the true match count", async () => {
-    const result = await list(createListLearningPathsTool(paths), {
+    const result = await list(listPaths(paths), {
       limit: 1,
       includeDeprecated: true,
     });
@@ -153,7 +160,7 @@ describe("list_learning_paths", () => {
   });
 
   it("rejects an unknown level and an out-of-range limit", () => {
-    const tool = createListLearningPathsTool(paths);
+    const tool = listPaths(paths);
 
     expect(() => tool.execute({ level: "expert" })).toThrow();
     expect(() => tool.execute({ limit: 0 })).toThrow();
@@ -163,7 +170,7 @@ describe("list_learning_paths", () => {
 
 describe("get_learning_path_details", () => {
   it("returns the full path by id", async () => {
-    const tool = createGetLearningPathDetailsTool(paths);
+    const tool = pathDetails(paths);
     const result = (await tool.execute({ pathId: "langchain-python" })) as {
       found: boolean;
       path: LearningPath;
@@ -178,7 +185,7 @@ describe("get_learning_path_details", () => {
   });
 
   it("accepts a title and a loosely punctuated title", async () => {
-    const tool = createGetLearningPathDetailsTool(paths);
+    const tool = pathDetails(paths);
 
     expect(
       ((await tool.execute({
@@ -193,7 +200,7 @@ describe("get_learning_path_details", () => {
   });
 
   it("can fetch a deprecated path by id", async () => {
-    const tool = createGetLearningPathDetailsTool(paths);
+    const tool = pathDetails(paths);
     const result = (await tool.execute({ pathId: "deprecated-sagemaker" })) as {
       found: boolean;
       path: LearningPath;
@@ -204,7 +211,7 @@ describe("get_learning_path_details", () => {
   });
 
   it("returns a hint instead of failing for an unknown id", async () => {
-    const tool = createGetLearningPathDetailsTool(paths);
+    const tool = pathDetails(paths);
     const result = (await tool.execute({ pathId: "nope" })) as {
       found: boolean;
       message: string;

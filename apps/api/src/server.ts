@@ -5,6 +5,8 @@ import express from "express";
 import { complete } from "@portfolio/agent";
 import { createPortfolioAgent } from "./agent.js";
 import { buildSystemPrompt } from "./prompt.js";
+import { createPortfolioToolset } from "./tools.js";
+import { createUrgentContactNotifier } from "./notifier.js";
 import { loadPortfolioProjects } from "./portfolio.js";
 import { loadLearningPaths } from "./learningPaths.js";
 import { createSessionStore } from "./sessionStore.js";
@@ -26,11 +28,9 @@ import {
   agentConfig,
   budgetConfig,
   contactConfig,
-  hasContactInformation,
   modelConfig,
   serverConfig,
   contextConfig,
-  telegramConfig,
   validateContextConfig,
 } from "@portfolio/config";
 
@@ -41,18 +41,21 @@ const knowledgeBase = readFileSync(join(repoRootDir, "knowledge/knowledge-base.m
 const projects = loadPortfolioProjects(join(repoRootDir, "knowledge/portfolio.json"));
 const learningPaths = loadLearningPaths(join(repoRootDir, "knowledge/learning-paths.json"));
 
-const includesContact = hasContactInformation(contactConfig);
-const includesUrgentContact = Boolean(
-  telegramConfig.botToken && telegramConfig.chatId,
-);
+// The roster decides both what the model can call and which tool sections the
+// prompt carries, so the two can never drift.
+const toolset = createPortfolioToolset({
+  contact: contactConfig,
+  projects,
+  learningPaths,
+  // Undefined when either Telegram setting is missing, which keeps the tool out
+  // of the roster and out of the prompt.
+  notifier: createUrgentContactNotifier(),
+});
 
 const systemPrompt = buildSystemPrompt({
   systemPromptPath: join(apiDir, "prompts/system.md"),
   knowledgeBase,
-  includesContact,
-  includesProjects: projects !== undefined,
-  includesLearningPaths: learningPaths !== undefined,
-  includesUrgentContact,
+  toolSections: toolset.promptSections,
 });
 const summarizerPrompt = readFileSync(
   join(apiDir, "prompts/summarizer.md"),
@@ -72,8 +75,7 @@ const agent = createPortfolioAgent({
   temperature: modelConfig.temperature,
   maxIterations: agentConfig.maxIterations,
   maxToolCalls: agentConfig.maxToolCalls,
-  projects,
-  learningPaths,
+  toolset,
 });
 
 function createConfiguredSessionStore() {
