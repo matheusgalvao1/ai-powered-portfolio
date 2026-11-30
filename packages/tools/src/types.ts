@@ -15,15 +15,46 @@ export type ToolSpec = {
 // renders as options; the visitor's choice arrives as their next message.
 export type TerminalToolKind = "question";
 
-export type RegisteredTool = {
+// Everything a tool contributes besides its implementation. A tool authors
+// these next to its `execute`, so the system prompt can be generated from the
+// tools that are actually registered instead of hand-maintained elsewhere.
+export type ToolDefinition = {
   name: string;
   description: string;
   // Short, user-facing activity label shown in the chat timeline in place of
   // the raw tool name. Required so a new tool cannot ship without one.
   uiLabel: string;
+  // The rules the model reads under this tool's heading in the system prompt.
+  // The heading itself is generated from `name`, so a rename cannot leave the
+  // section title out of sync. A function form receives the names of the tools
+  // registered alongside this one, for guidance that has to adapt (ask_user's
+  // urgent-contact exception, for example). Text ends with a blank line so
+  // consecutive sections are separated.
+  guidance: string | ((available: ReadonlySet<string>) => string);
+  // Where this section appears in the prompt. Data tools come first, then
+  // conversation tools, independent of the order the roster lists them in.
+  order: number;
   inputSchema: z.ZodType;
-  execute: (input: unknown) => Promise<unknown> | unknown;
   terminal?: TerminalToolKind;
+};
+
+export type RegisteredTool = ToolDefinition & {
+  execute: (input: unknown) => Promise<unknown> | unknown;
+};
+
+// Per-turn values some tools need. Neither reaches the model: urgent contact
+// uses them to scope its per-conversation and per-client limits.
+export type ToolContext = {
+  sessionId: string;
+  clientKey: string;
+};
+
+// The unit the composition root registers. `create` runs once per turn, which
+// is what lets a tool capture turn-scoped values without sharing mutable state
+// across concurrent requests.
+export type ToolModule = {
+  definition: ToolDefinition;
+  create: (context: ToolContext) => RegisteredTool;
 };
 
 // Tool failures are data returned to the model, never exceptions — the loop

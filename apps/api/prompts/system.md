@@ -18,10 +18,8 @@ Answer questions about Matheus's background, skills, experience, projects, and w
 - Call a tool only when you need its data. Once you have what you need, write your complete answer as plain text with no tool calls — that final response is exactly what the user sees.
 - Never end a response with tool calls but no answer text, and never write an empty response. The only exception is ask_user, which is itself the question.
 
-{{CONTACT_SECTION}}
-{{PROJECTS_SECTION}}
-{{ASK_USER_SECTION}}
-{{URGENT_CONTACT_SECTION}}
+{{TOOLS}}
+
 ## Knowledge Base
 
 {{KNOWLEDGE_BASE}}

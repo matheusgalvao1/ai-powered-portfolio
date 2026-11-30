@@ -1,50 +1,99 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import type { PortfolioProject, UrgentContactNotifier } from "@portfolio/tools";
 import { buildSystemPrompt } from "./prompt.js";
+import { createPortfolioToolset } from "./tools.js";
 
 const promptPath = join(
   dirname(fileURLToPath(import.meta.url)),
   "../prompts/system.md",
 );
 
-function build({
-  contact = true,
-  projects = true,
-  urgent = true,
-}: {
+const CONTACT = { email: "mailto:hello@example.com", linkedin: "", github: "" };
+const PROJECT: PortfolioProject = {
+  id: "demo",
+  name: "Demo",
+  summary: "A demo project",
+  stack: ["TypeScript"],
+  highlights: ["Does something useful"],
+  links: {},
+  featured: true,
+};
+const CONTEXT = { sessionId: "test-session", clientKey: "test-client" };
+const NOTIFIER: UrgentContactNotifier = { send: async () => true };
+
+type BuildOptions = {
   contact?: boolean;
   projects?: boolean;
   urgent?: boolean;
-} = {}): string {
-  return buildSystemPrompt({
-    systemPromptPath: promptPath,
-    knowledgeBase: "Knowledge base body",
-    includesContact: contact,
-    includesProjects: projects,
-    includesUrgentContact: urgent,
+};
+
+function build({ contact = true, projects = true, urgent = true }: BuildOptions = {}) {
+  const toolset = createPortfolioToolset({
+    contact: contact ? CONTACT : { email: "", linkedin: "", github: "" },
+    projects: projects ? [PROJECT] : undefined,
+    notifier: urgent ? NOTIFIER : undefined,
   });
+
+  return {
+    prompt: buildSystemPrompt({
+      systemPromptPath: promptPath,
+      knowledgeBase: "Knowledge base body",
+      toolSections: toolset.promptSections,
+    }),
+    sectionNames: toolset.promptSections.map((section) => section.name),
+    registryNames: toolset.createRegistry(CONTEXT).specs().map((spec) => spec.name),
+  };
 }
 
 describe("buildSystemPrompt", () => {
   it("inlines the knowledge base and leaves no placeholders behind", () => {
-    const prompt = build();
+    const { prompt } = build();
 
     expect(prompt).toContain("Knowledge base body");
     expect(prompt).not.toContain("{{");
   });
 
-  it("gives each available tool its own H3 section", () => {
-    const prompt = build();
+  it("renders one H3 section per registered tool, in declared order", () => {
+    const { prompt, registryNames } = build();
 
-    expect(prompt).toContain("### get_contact_information");
-    expect(prompt).toContain("### list_projects");
-    expect(prompt).toContain("### ask_user");
-    expect(prompt).toContain("### request_urgent_contact");
+    expect(registryNames).toEqual([
+      "get_contact_information",
+      "list_projects",
+      "ask_user",
+      "request_urgent_contact",
+    ]);
+
+    // Nothing else may add a tool section by hand: every ### heading is either
+    // the shared "General" rules or a tool the registry actually exposes.
+    const headings = [...prompt.matchAll(/^### (.+)$/gm)].map((match) => match[1]);
+    expect(headings).toEqual(["General", ...registryNames]);
+  });
+
+  it("keeps the prompt and the registry in agreement for every combination", () => {
+    // This is the invariant the old split between server.ts and agent.ts could
+    // not guarantee: the model is never told about a tool it cannot call, and
+    // no callable tool is missing its rules.
+    const combinations: BuildOptions[] = [
+      {},
+      { contact: false },
+      { projects: false },
+      { urgent: false },
+      { contact: false, projects: false },
+      { contact: false, urgent: false },
+      { projects: false, urgent: false },
+      { contact: false, projects: false, urgent: false },
+    ];
+
+    for (const options of combinations) {
+      const { sectionNames, registryNames } = build(options);
+      expect(sectionNames).toEqual(registryNames);
+    }
   });
 
   it("omits the contact section and tool when nothing is configured", () => {
-    const prompt = build({ contact: false });
+    const { prompt } = build({ contact: false });
 
     expect(prompt).not.toContain("### get_contact_information");
     expect(prompt).not.toContain("get_contact_information");
@@ -53,31 +102,33 @@ describe("buildSystemPrompt", () => {
   it("omits the projects section when the artifact is unavailable", () => {
     // Pointing the model at a tool the registry does not expose would make it
     // call into a guaranteed error.
-    const prompt = build({ projects: false });
+    const { prompt } = build({ projects: false });
 
     expect(prompt).not.toContain("### list_projects");
     expect(prompt).not.toContain("list_projects");
   });
 
   it("omits the urgent-contact section when Telegram is not configured", () => {
-    const prompt = build({ urgent: false });
+    const { prompt } = build({ urgent: false });
 
     expect(prompt).not.toContain("### request_urgent_contact");
     expect(prompt).not.toContain("request_urgent_contact");
   });
 
   it("keeps ask_user and only mentions the urgent confirmation when available", () => {
-    expect(build({ urgent: true })).toContain("urgent-contact confirmation below");
-    const withoutUrgent = build({ urgent: false });
+    expect(build({ urgent: true }).prompt).toContain(
+      "urgent-contact confirmation below",
+    );
+    const withoutUrgent = build({ urgent: false }).prompt;
     expect(withoutUrgent).toContain("### ask_user");
     expect(withoutUrgent).not.toContain("urgent-contact confirmation");
   });
 
   it("adapts the urgent-contact fallback to whether contact details exist", () => {
-    expect(build({ contact: true, urgent: true })).toContain(
+    expect(build({ contact: true, urgent: true }).prompt).toContain(
       "point them to Matheus's public contact details",
     );
-    const withoutContact = build({ contact: false, urgent: true });
+    const withoutContact = build({ contact: false, urgent: true }).prompt;
     expect(withoutContact).toContain("cannot share another way to reach him");
     expect(withoutContact).not.toContain("get_contact_information");
   });

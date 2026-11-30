@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
-  createListProjectsTool,
+  createProjectsModule,
   parsePortfolioArtifact,
   type PortfolioProject,
 } from "./projects.js";
 import { createToolRegistry } from "./registry.js";
+import type { RegisteredTool } from "./types.js";
+
+const CONTEXT = { sessionId: "test-session", clientKey: "test-client" };
+const listProjects = (projects: PortfolioProject[]) =>
+  createProjectsModule(projects).create(CONTEXT);
 
 function project(overrides: Partial<PortfolioProject> = {}): PortfolioProject {
   return {
@@ -26,7 +31,7 @@ type Listed = {
 };
 
 async function list(
-  tool: ReturnType<typeof createListProjectsTool>,
+  tool: RegisteredTool,
   input: unknown = {},
 ): Promise<Listed> {
   return (await tool.execute(input)) as Listed;
@@ -40,7 +45,7 @@ const projects = [
 
 describe("list_projects", () => {
   it("returns projects in artifact order when unfiltered", async () => {
-    const result = await list(createListProjectsTool(projects));
+    const result = await list(listProjects(projects));
 
     expect(result.query).toBeNull();
     expect(result.totalMatches).toBe(3);
@@ -52,7 +57,7 @@ describe("list_projects", () => {
   });
 
   it("filters by skill across name, summary, stack and highlights", async () => {
-    const tool = createListProjectsTool(projects);
+    const tool = listProjects(projects);
 
     expect((await list(tool, { skill: "kubernetes" })).projects).toMatchObject([
       { id: "alpha" },
@@ -66,13 +71,13 @@ describe("list_projects", () => {
   });
 
   it("is case-insensitive", async () => {
-    const tool = createListProjectsTool(projects);
+    const tool = listProjects(projects);
 
     expect((await list(tool, { skill: "KUBERNETES" })).totalMatches).toBe(1);
   });
 
   it("reports no matches instead of inventing projects", async () => {
-    const result = await list(createListProjectsTool(projects), {
+    const result = await list(listProjects(projects), {
       skill: "cobol",
     });
 
@@ -85,7 +90,7 @@ describe("list_projects", () => {
       project({ id: `p${index}`, name: `Project ${index}`, stack: ["Go"] }),
     );
 
-    const result = await list(createListProjectsTool(many), {
+    const result = await list(listProjects(many), {
       skill: "go",
       limit: 2,
     });
@@ -95,7 +100,7 @@ describe("list_projects", () => {
   });
 
   it("rejects an out-of-range limit and an empty skill", () => {
-    const tool = createListProjectsTool(projects);
+    const tool = listProjects(projects);
 
     expect(() => tool.execute({ limit: 0 })).toThrow();
     expect(() => tool.execute({ limit: 11 })).toThrow();
@@ -103,7 +108,7 @@ describe("list_projects", () => {
   });
 
   it("omits internal fields from the tool result", async () => {
-    const result = (await list(createListProjectsTool(projects), {
+    const result = (await list(listProjects(projects), {
       skill: "alpha",
     })) as unknown as { projects: Array<Record<string, unknown>> };
 
@@ -111,7 +116,7 @@ describe("list_projects", () => {
   });
 
   it("publishes the input schema the provider consumes", () => {
-    const [spec] = createToolRegistry([createListProjectsTool(projects)]).specs();
+    const [spec] = createToolRegistry([listProjects(projects)]).specs();
 
     expect(spec?.name).toBe("list_projects");
     expect(spec?.inputJsonSchema).toMatchObject({ type: "object" });
