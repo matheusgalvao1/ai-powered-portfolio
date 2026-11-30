@@ -197,9 +197,10 @@ function configuredMode(): PresentationMode {
   }
 
   const configured = import.meta.env.VITE_TURN_PRESENTATION;
-  return configured === "status" ? "status" : "timeline";
+  return configured === "timeline" ? "timeline" : "status";
 }
 
-// One-line switch: set VITE_TURN_PRESENTATION=status at build time, or append
-// ?presentation=status locally. The stored transcript is identical either way.
+// Status is the default. Set VITE_TURN_PRESENTATION=timeline at build time, or
+// append ?presentation=timeline locally, to use the timeline. The stored
+// transcript is identical either way.
 export const TURN_PRESENTATION: PresentationMode = configuredMode();
