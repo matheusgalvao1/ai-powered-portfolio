@@ -45,7 +45,7 @@ function toolPart(
     text: "",
     status,
     toolName: name,
-    toolLabel: "Searching content",
+    toolLabel: "Searching knowledge base",
     toolCallId: id,
   };
 }
@@ -75,7 +75,7 @@ describe("presentTurn timeline", () => {
       "text",
     ]);
     expect(view.blocks[1]).toMatchObject({
-      label: "Searching content",
+      label: "Searching knowledge base",
       active: false,
     });
     expect(view.blocks[2]).toMatchObject({
@@ -106,7 +106,7 @@ describe("presentTurn timeline", () => {
       "text",
     ]);
     expect(view.blocks[0]).toMatchObject({
-      label: "Searching content",
+      label: "Searching knowledge base",
     });
   });
 
@@ -159,7 +159,7 @@ describe("presentTurn status", () => {
     expect(view.blocks).toHaveLength(1);
     expect(view.blocks[0]).toMatchObject({
       kind: "activity",
-      label: "Searching content",
+      label: "Searching knowledge base",
       active: true,
     });
   });

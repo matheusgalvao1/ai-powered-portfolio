@@ -255,11 +255,11 @@ const readInputSchema = z.object({
 const searchDefinition: ToolDefinition = {
   name: "search_content",
   description:
-    "Search Matheus's curated content (projects, learning paths, experience) for " +
+    "Search Matheus's curated knowledge base (projects, learning paths, experience) for " +
     "sections relevant to a question. Returns ranked snippets with the document " +
     "and section ids needed by read_content. Use it when someone asks what he has " +
     "built, what he taught, or whether he has experience with a technology.",
-  uiLabel: "Searching content",
+  uiLabel: "Searching knowledge base",
   guidance:
     "- Use search_content for questions about what Matheus has built, what he " +
     "taught, his experience, or whether he has worked with a technology. Pass " +
@@ -279,11 +279,11 @@ const searchDefinition: ToolDefinition = {
 const readDefinition: ToolDefinition = {
   name: "read_content",
   description:
-    "Read one document or section from Matheus's content corpus. Use a document " +
+    "Read one document or section from Matheus's knowledge base. Use a document " +
     "id from search_content, and a section id when the result points at one " +
     "section. Large documents return an outline first; call again with a section " +
     "id to read it.",
-  uiLabel: "Reading content",
+  uiLabel: "Reading knowledge base",
   guidance:
     "- Use read_content with an id from search_content, and a sectionId when the " +
     "search result points at one section. Read at most one document or section " +

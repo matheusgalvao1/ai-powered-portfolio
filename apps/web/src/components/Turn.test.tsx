@@ -35,7 +35,7 @@ function buildTurn() {
       text: "",
       status: "done",
       toolName: "search_content",
-      toolLabel: "Searching content",
+      toolLabel: "Searching knowledge base",
       toolCallId: "call_1",
     },
     {
@@ -67,12 +67,12 @@ describe("Turn", () => {
 
     expect(html).toContain("Question?");
     expect(html).toContain("Let me check.");
-    expect(html).toContain("Searching content");
+    expect(html).toContain("Searching knowledge base");
     expect(html).toContain("He is available.");
     expect(html.indexOf("Let me check.")).toBeLessThan(
-      html.indexOf("Searching content"),
+      html.indexOf("Searching knowledge base"),
     );
-    expect(html.indexOf("Searching content")).toBeLessThan(
+    expect(html.indexOf("Searching knowledge base")).toBeLessThan(
       html.indexOf("He is available."),
     );
   });
@@ -230,7 +230,7 @@ describe("Turn", () => {
     );
 
     expect(html).not.toContain("Let me check.");
-    expect(html).not.toContain("Searching content");
+    expect(html).not.toContain("Searching knowledge base");
     expect(html).toContain("He is available.");
   });
 });
@@ -240,7 +240,7 @@ describe("ActivityRow", () => {
     const active = renderToStaticMarkup(
       <ActivityRow
         activity="tool"
-        label="Searching content"
+        label="Searching knowledge base"
         active
         hasOrb={false}
         isCompact={false}
@@ -249,7 +249,7 @@ describe("ActivityRow", () => {
     const completed = renderToStaticMarkup(
       <ActivityRow
         activity="tool"
-        label="Searching content"
+        label="Searching knowledge base"
         active={false}
         hasOrb={false}
         isCompact={false}
@@ -258,16 +258,16 @@ describe("ActivityRow", () => {
     const withOrb = renderToStaticMarkup(
       <ActivityRow
         activity="tool"
-        label="Searching content"
+        label="Searching knowledge base"
         active
         hasOrb
         isCompact={false}
       />,
     );
 
-    expect(active).toContain('aria-label="Searching content, in progress"');
+    expect(active).toContain('aria-label="Searching knowledge base, in progress"');
     expect(active).toContain("message-activity-tool");
-    expect(completed).toContain('aria-label="Searching content, completed"');
+    expect(completed).toContain('aria-label="Searching knowledge base, completed"');
     expect(completed).toContain("message-activity-check");
     expect(withOrb).toContain("message-activity");
     expect(withOrb).toContain("message-activity-tool");
