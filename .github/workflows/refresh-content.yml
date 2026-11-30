@@ -130,6 +130,9 @@ jobs:
           fi
         env:
           LAST_DEPLOYED_KNOWLEDGE_SHA: ${{ steps.production.outputs.knowledge_sha }}
+          # Authenticate the GitHub API calls; the shared runner IP exhausts the
+          # unauthenticated 60/hour limit quickly.
+          GITHUB_SYNC_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Validate API image build (manual dry run only)
         if: github.event_name == 'workflow_dispatch' && !inputs.deploy
