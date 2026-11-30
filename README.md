@@ -1,6 +1,6 @@
 # AI-Powered Portfolio
 
-A personal portfolio site with an embedded AI chatbot that answers questions about professional background, skills, projects, and experience — grounded in a knowledge base maintained in Notion, not the model's own memory.
+A personal portfolio site with an embedded AI chatbot that answers questions about professional background, skills, projects, and experience — grounded in a private content repository, not the model's own memory.
 
 TypeScript throughout: a streaming Express API running a hand-rolled tool-calling agent loop, a chat-first Vite + React frontend, and shared packages for the wire contract, config, agent loop, and tools.
 
@@ -11,19 +11,19 @@ apps/
   api/    REST API — chat endpoint, streaming, session logging
   web/    Vite + React chat-first frontend, deployed as a static site to Cloudflare Pages
 packages/
-  shared/   Wire-contract types (ChatRequest, ChatStreamEvent), Zod schemas, SSE helpers
+  shared/   Wire-contract types (ChatRequest, ChatStreamEvent), Zod schemas, SSE
+            helpers, and the public profile (name + contact links)
   config/   Model/server/CORS/agent-limit configuration, read from env
   agent/    State-reducer agent loop: native multi-turn messages, plain-text
             termination, OpenRouter streaming step
   tools/    Tool registry + contact, projects, clarifying-question, and
             urgent-contact tools
 knowledge/
-  knowledge-base.md        Generated locally from Notion — not committed (see below)
-  notion-template.md       The expected Notion page structure for the sync — follow it
+  knowledge-base.md        Copied from the private portfolio-content checkout — not committed (see below)
   portfolio.json           Generated from the project allow list — not committed either
 scripts/
-  sync-notion.ts      Pulls the knowledge base from Notion into knowledge/
-                      (page structure: knowledge/notion-template.md)
+  sync-content.ts     Copies knowledge.md from a private portfolio-content checkout
+                      into knowledge/knowledge-base.md
   sync-github.ts      Builds knowledge/portfolio.json from the allow list in
                       projects.config.ts plus public GitHub metadata
   projects.config.ts  Which repos the assistant may talk about, and the curated
@@ -56,8 +56,7 @@ Fill in `.env`:
 | `MODEL_BASE_URL` | API | Override the OpenAI-compatible endpoint |
 | `MODEL_API_KEY` | API | Override the API key; falls back to `OPENROUTER_API_KEY` |
 | `MODEL_SUPPORTS_PDF` | API | Explicit native-PDF capability; defaults to GPT Luna only |
-| `NOTION_API_KEY` | Notion sync | Internal integration secret |
-| `NOTION_ROOT_PAGE_ID` | Notion sync | Root page containing the knowledge base |
+| `CONTENT_SOURCE` | `sync:content` | Path to a clone of `portfolio-content` (the directory containing `knowledge.md`) |
 | `TELEGRAM_BOT_TOKEN` | API | Optional urgent-contact secret; tool disabled when unset |
 | `TELEGRAM_CHAT_ID` | API | Optional urgent-contact destination; keep private |
 
@@ -78,13 +77,13 @@ One-time setup:
 3. Read the chat id from `https://api.telegram.org/bot<token>/getUpdates`
    (`message.chat.id`) and set both variables.
 
-The model sees a generic contact tool: its name, description, and input schema
-contain no channel, destination, or phone details. The token and chat id stay
+The model sees a generic notification tool: its name, description, and input
+schema contain no channel, destination, or phone details. The token and chat id stay
 in the API process, and only a success/failure result flows back into the
 conversation. No phone number is stored or configured — the chat id is an
 opaque identifier. Delivery failures are logged without the credential or
-destination. Abuse is limited to one note per conversation plus a global
-five-minute cooldown (process-local, so a restart clears it).
+destination. Abuse is limited to three notes per rolling ten minutes, ten per
+conversation, and thirty per client IP (process-local, so a restart clears it).
 
 ## Running it
 
@@ -114,19 +113,27 @@ pnpm build        # builds the static web frontend for Cloudflare Pages
 
 ## Knowledge base
 
-The chatbot's knowledge lives in Notion, not in this repo. `knowledge/knowledge-base.md` is generated locally:
+The chatbot's knowledge lives in a private companion repository,
+`matheusgalvao1/portfolio-content`, not in this repo. Clone it once and point
+`CONTENT_SOURCE` at it:
 
 ```bash
-pnpm sync:notion
+gh repo clone matheusgalvao1/portfolio-content ../portfolio-content
+CONTENT_SOURCE=../portfolio-content pnpm sync:content
 ```
 
-This overwrites `knowledge/knowledge-base.md` from the Notion page referenced by `NOTION_ROOT_PAGE_ID`. The file is gitignored on purpose because it contains personal content synced from Notion. The API reads this local file at startup; it never calls Notion at request time.
+This copies `knowledge.md` into `knowledge/knowledge-base.md` and writes
+`knowledge/content.sha`. Both are gitignored. The API reads the Markdown at
+startup; it never contacts GitHub at request time.
 
-Restart the API after syncing to pick up changes.
-The production release workflow regenerates this file from Notion before it
-deploys the API; it is never committed or uploaded as a workflow artifact.
-The weekly Notion workflow redeploys only the API when the generated content
-changes; frontend deployments remain tied to a GitHub Release.
+Restart the API after syncing. The production release workflow checks out the
+private repo with a read-only deploy key and runs `pnpm sync:content` before it
+deploys the API. The hourly refresh workflow redeploys only the API when the
+content digest changes; frontend deployments remain tied to a GitHub Release.
+
+Contact details are public and live in `packages/shared/src/profile.ts`. The
+web imports them at build time, so the sidebar no longer calls the API, and the
+API reads the same object for the contact tool.
 
 ## Projects
 

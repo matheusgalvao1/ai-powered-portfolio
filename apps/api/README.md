@@ -30,11 +30,7 @@ Tools (`@portfolio/tools`): four tools cover contact details, projects, clarifyi
 
 ### `GET /health`
 
-Returns `{ "status": "ok" }`. Does not call the model.
-
-### `GET /contact`
-
-Returns the public contact links from `CONTACT_*` env variables (`packages/config/src/contact.ts`), with unset values omitted. No API key required — static public data. A 404 means nothing is configured, and the web sidebar hides the buttons.
+Returns `{ "status": "ok" }`, plus `contentSha` when the image was built with a synced content snapshot. Does not call the model.
 
 ### `POST /chat`
 

@@ -19,9 +19,8 @@ const definition: ToolDefinition = {
   inputSchema: z.object({}),
 };
 
-// The contact links come from packages/config (CONTACT_* env vars), not from
-// the portfolio data file — they are deploy-level config, not knowledge-base
-// content.
+// The contact links come from the public profile in @portfolio/shared, not from
+// the knowledge base — they are identity data the sidebar renders too.
 export function createContactModule(contact: ContactLinks): ToolModule {
   return {
     definition,

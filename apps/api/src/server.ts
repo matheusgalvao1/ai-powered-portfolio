@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { complete } from "@portfolio/agent";
+import { profile } from "@portfolio/shared";
 import { createPortfolioAgent } from "./agent.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { createPortfolioToolset } from "./tools.js";
@@ -14,9 +15,8 @@ import { createSqlBudgetLedger } from "./budget.js";
 import { createChatService } from "./services/chatService.js";
 import { createCompactionService } from "./services/compaction.js";
 import { createSummarizer } from "./services/summarizer.js";
-import { healthHandler } from "./handlers/health.js";
+import { createHealthHandler } from "./handlers/health.js";
 import { createChatHandler } from "./handlers/chat.js";
-import { createContactHandler } from "./handlers/contact.js";
 import { createAdminRouter } from "./handlers/admin.js";
 import { createCloudflareAccessMiddleware } from "./middleware/cloudflareAccess.js";
 import { corsMiddleware } from "./middleware/cors.js";
@@ -26,7 +26,6 @@ import { createConcurrencyMiddleware } from "./middleware/concurrency.js";
 import {
   agentConfig,
   budgetConfig,
-  contactConfig,
   modelConfig,
   serverConfig,
   contextConfig,
@@ -38,11 +37,15 @@ const repoRootDir = join(apiDir, "../..");
 
 const knowledgeBase = readFileSync(join(repoRootDir, "knowledge/knowledge-base.md"), "utf8");
 const projects = loadPortfolioProjects(join(repoRootDir, "knowledge/portfolio.json"));
+const contentShaPath = join(repoRootDir, "knowledge/content.sha");
+const contentSha = existsSync(contentShaPath)
+  ? readFileSync(contentShaPath, "utf8").trim()
+  : undefined;
 
 // The roster decides both what the model can call and which tool sections the
 // prompt carries, so the two can never drift.
 const toolset = createPortfolioToolset({
-  contact: contactConfig,
+  contact: profile.contact,
   projects,
   // Undefined when either Telegram setting is missing, which keeps the tool out
   // of the roster and out of the prompt.
@@ -128,8 +131,7 @@ if (serverConfig.trustProxy !== undefined) {
 }
 app.use(corsMiddleware);
 
-app.get("/health", healthHandler);
-app.get("/contact", createContactHandler({ contact: contactConfig }));
+app.get("/health", createHealthHandler({ contentSha }));
 app.use(
   "/admin",
   createAdminRouter({
