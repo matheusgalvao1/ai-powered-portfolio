@@ -12,3 +12,4 @@ dist
 Dockerfile
 fly.toml
 docs
+private-content

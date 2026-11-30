@@ -1,17 +1,10 @@
-import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { API_BASE_URL } from "../lib/apiConfig.js";
-
-type ContactLinks = {
-  email: string;
-  linkedin: string;
-  github: string;
-};
+import { profile, type ContactLinks } from "@portfolio/shared";
 
 type SocialEntry = { key: string; label: string; href: string; icon: ReactNode };
 
-// Structural fail-safe: only full-scheme links render. A stale or malformed
-// sync result degrades to fewer (or zero) buttons, never a broken href.
+// Structural fail-safe: only full-scheme links render. A malformed profile
+// value degrades to fewer (or zero) buttons, never a broken href.
 function toEntries(data: Partial<ContactLinks>): SocialEntry[] {
   const entries: SocialEntry[] = [];
 
@@ -82,30 +75,7 @@ export function SocialLinks({
   open: boolean;
   inline?: boolean;
 }) {
-  const [entries, setEntries] = useState<SocialEntry[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-
-    const load = async () => {
-      try {
-        const response = await fetch(`${API_BASE_URL}/contact`);
-        if (!response.ok) {
-          return;
-        }
-        const data = (await response.json()) as Partial<ContactLinks>;
-        if (!cancelled) {
-          setEntries(toEntries(data));
-        }
-      } catch {
-        // The rail simply stays without links when the API is unreachable.
-      }
-    };
-
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const entries = toEntries(profile.contact);
 
   if (entries.length === 0) {
     return null;

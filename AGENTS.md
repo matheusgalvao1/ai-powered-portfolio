@@ -34,8 +34,9 @@ service.
 - The SQLite importer is a one-time operational tool. Do not run it unless the
   task explicitly calls for a data migration; it requires
   `ALLOW_DATABASE_IMPORT=YES` and refuses a non-empty destination.
-- `knowledge/knowledge-base.md` is private, generated from Notion, and
-  gitignored. Do not commit it or expose its contents in logs or responses.
+- `knowledge/knowledge-base.md` is private, synced from the
+  `matheusgalvao1/portfolio-content` repository, and gitignored. Do not commit
+  it or expose its contents in logs or responses.
 
 ## API and data conventions
 
@@ -54,7 +55,8 @@ service.
 ## Production deployment
 
 - Production changes go through a PR to `main`, then a GitHub Release from a
-  tag on `main`. The release workflow syncs Notion, applies database migrations,
+  tag on `main`. The release workflow syncs private content, applies database
+  migrations,
   deploys the API, checks health and the admin auth guard, then deploys Pages.
 - Do not manually deploy production with `fly deploy` or publish Pages from the
   Cloudflare dashboard; that bypasses the release gate.

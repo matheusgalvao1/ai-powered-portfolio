@@ -11,10 +11,15 @@ data/
 # Planning doc: not meant to ship with the public repo
 prd-ai-powered-portfolio.md
 
-# Real personal content synced from Notion (contains name, DOB, email, etc.);
-# regenerate locally with `pnpm sync:notion`
+# Real personal content synced from the private portfolio-content checkout
+# (contains name, DOB, email, etc.); regenerate locally with `pnpm sync:content`
 knowledge/knowledge-base.md
+knowledge/content.sha
+# Private content checkout used locally by `pnpm sync:content`
+private-content/
 # Curated project artifact for the list_projects tool; regenerate with
 # `pnpm sync:github`. The allow list lives in scripts/projects.config.ts.
 knowledge/portfolio.json
 .neon
+# Private learning-path catalogue, consumed by the corpus in the next change
+knowledge/learning-paths.json

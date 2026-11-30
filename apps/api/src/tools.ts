@@ -1,4 +1,4 @@
-import { hasContactInformation, type ContactLinks } from "@portfolio/config";
+import { hasContactInformation, type ContactLinks } from "@portfolio/shared";
 import {
   createAskUserModule,
   createContactModule,

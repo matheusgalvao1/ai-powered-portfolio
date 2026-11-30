@@ -37,6 +37,14 @@ jobs:
             exit 1
           fi
 
+      - name: Check out private content
+        uses: actions/checkout@v4
+        with:
+          repository: matheusgalvao1/portfolio-content
+          ref: main
+          ssh-key: ${{ secrets.CONTENT_DEPLOY_KEY }}
+          path: private-content
+
       - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
@@ -61,19 +69,17 @@ jobs:
       - name: Generate private knowledge base and portfolio artifact
         id: sync-knowledge
         run: |
-          pnpm sync:notion
+          CONTENT_SOURCE="$GITHUB_WORKSPACE/private-content" pnpm sync:content
           pnpm sync:github
           # One digest covers both generated inputs, so a projects-only change
-          # still counts as new knowledge for the weekly refresh workflow.
+          # still counts as new content for the hourly refresh workflow.
           digest="$(cat knowledge/knowledge-base.md knowledge/portfolio.json | sha256sum | cut -d ' ' -f 1)"
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
-        env:
-          NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
-          NOTION_ROOT_PAGE_ID: ${{ secrets.NOTION_ROOT_PAGE_ID }}
 
-      - name: Validate generated knowledge
+      - name: Validate generated content
         run: |
           test -s knowledge/knowledge-base.md
+          test -s knowledge/content.sha
           test -s knowledge/portfolio.json
 
       - name: Validate API image build (manual dry run only)

@@ -12,13 +12,10 @@
     "dev": "concurrently -n api,web -c blue,green \"pnpm start:api\" \"pnpm start:web\"",
     "build": "pnpm --filter @portfolio/web build",
     "typecheck": "pnpm -r typecheck && tsc --noEmit -p scripts/tsconfig.json",
-    "sync:notion": "tsx --env-file-if-exists=.env scripts/sync-notion.ts",
     "sync:github": "tsx --env-file-if-exists=.env scripts/sync-github.ts",
     "check:model": "tsx --env-file-if-exists=.env scripts/check-model.ts",
-    "check:summarizer": "tsx --env-file-if-exists=.env scripts/check-summarizer.ts"
-  },
-  "dependencies": {
-    "@notionhq/client": "^2.2.15"
+    "check:summarizer": "tsx --env-file-if-exists=.env scripts/check-summarizer.ts",
+    "sync:content": "tsx --env-file-if-exists=.env scripts/sync-content.ts"
   },
   "devDependencies": {
     "@neon/config": "^1.8.7",

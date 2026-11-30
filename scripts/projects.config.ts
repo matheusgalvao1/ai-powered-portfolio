@@ -64,11 +64,11 @@ export const projects: ProjectConfig[] = [
     featured: false,
     summary:
       "This site: a portfolio with an embedded AI agent that answers questions about " +
-      "my background from a knowledge base maintained in Notion.",
+      "my background from a private content repository.",
     stack: ["TypeScript", "Node.js", "Express", "React", "Vite", "Neon Postgres"],
     highlights: [
       "Hand-rolled tool-calling agent loop with responses streamed over SSE",
-      "Answers are grounded in a Notion knowledge base synced at release time, not the model's memory",
+      "Answers are grounded in a private content repository synced at release time, not the model's memory",
       "Per-IP rate limits, a daily token budget and a Postgres session store",
     ],
     demoUrl: "https://matheusgalvao.com",

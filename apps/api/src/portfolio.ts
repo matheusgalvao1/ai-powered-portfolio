@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { parsePortfolioArtifact, type PortfolioProject } from "@portfolio/tools";
 
 // The artifact is generated, not committed (see scripts/sync-github.ts), so a
-// fresh checkout or a dev who has only synced Notion will not have it. Missing
+// fresh checkout or a dev who has not run the sync will not have it. Missing
 // or malformed data disables the tool instead of failing startup: the rest of
 // the assistant still answers, and the reason shows up in the logs.
 export function loadPortfolioProjects(
