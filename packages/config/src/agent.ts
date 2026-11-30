@@ -4,5 +4,5 @@ export const agentConfig = {
     : 8,
   maxToolCalls: process.env.MAX_TOOL_CALLS
     ? Number(process.env.MAX_TOOL_CALLS)
-    : 12,
+    : 30,
 };
