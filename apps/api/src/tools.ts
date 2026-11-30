@@ -1,18 +1,18 @@
-import { hasContactInformation, type ContactLinks } from "@portfolio/shared";
 import {
   createAskUserModule,
-  createContactModule,
-  createProjectsModule,
+  createContentIndex,
+  createNotifyOwnerModule,
+  createNotifyOwnerState,
+  createReadContentModule,
+  createSearchContentModule,
   createToolRegistryFromModules,
-  createUrgentContactModule,
-  createUrgentContactState,
   guidanceSections,
-  type PortfolioProject,
+  type ContentDocument,
+  type OwnerNotifier,
   type ToolContext,
   type ToolGuidanceSection,
   type ToolModule,
   type ToolRegistry,
-  type UrgentContactNotifier,
 } from "@portfolio/tools";
 
 // The one place this deployment decides which tools exist. The prompt's tool
@@ -23,36 +23,37 @@ export type PortfolioToolset = {
   // Rendered under "## Tools" in the system prompt, in the order each tool
   // declares.
   promptSections: ToolGuidanceSection[];
-  // A fresh registry per turn so turn-scoped tools (urgent contact) capture the
-  // right conversation without sharing mutable state across requests.
+  // A fresh registry per turn so turn-scoped tools (owner notifications)
+  // capture the right conversation without sharing mutable state across
+  // requests.
   createRegistry(context: ToolContext): ToolRegistry;
 };
 
 export function createPortfolioToolset({
-  contact,
-  projects,
+  content,
   notifier,
 }: {
-  contact: ContactLinks;
-  projects?: PortfolioProject[] | undefined;
-  notifier?: UrgentContactNotifier | undefined;
+  content?: ContentDocument[] | undefined;
+  notifier?: OwnerNotifier | undefined;
 }): PortfolioToolset {
   const modules: ToolModule[] = [];
 
-  if (hasContactInformation(contact)) {
-    modules.push(createContactModule(contact));
+  if (content && content.length > 0) {
+    // Built once and shared by both tools; the index is read-only after boot.
+    const index = createContentIndex(content);
+    modules.push(createSearchContentModule(index));
+    modules.push(createReadContentModule(index));
   }
-  if (projects) {
-    modules.push(createProjectsModule(projects));
-  }
+
   modules.push(createAskUserModule());
+
   if (notifier) {
     modules.push(
-      createUrgentContactModule({
+      createNotifyOwnerModule({
         notifier,
         // Shared across turns so the conversation and client limits hold for
         // the whole process, like the other in-memory limiters.
-        state: createUrgentContactState(),
+        state: createNotifyOwnerState(),
       }),
     );
   }

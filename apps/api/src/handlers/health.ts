@@ -9,6 +9,10 @@ export function createHealthHandler({
   contentSha?: string | undefined;
 }) {
   return function healthHandler(_req: Request, res: Response): void {
-    res.json(contentSha ? { status: "ok", contentSha } : { status: "ok" });
+    res.json(
+      contentSha
+        ? { status: "ok", contentSha: contentSha.slice(0, 12) }
+        : { status: "ok" },
+    );
   };
 }

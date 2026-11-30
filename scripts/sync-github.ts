@@ -8,9 +8,9 @@ import {
 } from "@portfolio/tools";
 import { projects as configuredProjects, type ProjectConfig } from "./projects.config.js";
 
-// Generates knowledge/portfolio.json, the only source the `list_projects` tool
-// reads at request time. Runs at release time next to `sync:content`, so a
-// project change ships with the deploy that carries it — never mid-conversation.
+// Generates knowledge/portfolio.json, the project artifact that `sync:content`
+// folds into the searchable corpus. Runs at release time next to `sync:content`,
+// so a project change ships with the deploy that carries it — never mid-conversation.
 //
 // Private repos are never fetched: their entry comes from projects.config.ts
 // alone, which keeps the artifact reproducible with no credentials. Public
@@ -98,6 +98,7 @@ function buildProject(
     summary,
     ...(config.role ? { role: config.role } : {}),
     stack: resolveStack(config, metadata),
+    ...(config.concepts ? { concepts: config.concepts } : {}),
     highlights: config.highlights,
     links: resolveLinks(config, metadata),
     featured: config.featured,

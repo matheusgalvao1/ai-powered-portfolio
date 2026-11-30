@@ -131,21 +131,21 @@ describe("activity parts", () => {
   it("keeps the server-supplied tool label", () => {
     let messages = applyTool([userMessage("t1")], "t1", {
       type: "tool",
-      name: "request_urgent_contact",
+      name: "notify_owner",
       status: "started",
       toolCallId: "call_1",
       label: "Passing along your note",
     });
     messages = applyTool(messages, "t1", {
       type: "tool",
-      name: "request_urgent_contact",
+      name: "notify_owner",
       status: "completed",
       toolCallId: "call_1",
       label: "Passing along your note",
     });
 
     expect(messages.find((message) => message.kind === "tool")).toMatchObject({
-      toolName: "request_urgent_contact",
+      toolName: "notify_owner",
       toolLabel: "Passing along your note",
       status: "done",
     });
@@ -155,19 +155,19 @@ describe("activity parts", () => {
     let messages: UiMessage[] = [userMessage("t1")];
     messages = applyTool(messages, "t1", {
       type: "tool",
-      name: "get_contact_information",
+      name: "search_content",
       status: "started",
       toolCallId: "call_1",
     });
     messages = applyTool(messages, "t1", {
       type: "tool",
-      name: "get_contact_information",
+      name: "search_content",
       status: "started",
       toolCallId: "call_2",
     });
     messages = applyTool(messages, "t1", {
       type: "tool",
-      name: "get_contact_information",
+      name: "search_content",
       status: "completed",
       toolCallId: "call_1",
     });
@@ -296,7 +296,7 @@ describe("groupTurns", () => {
         kind: "tool" as const,
         text: "",
         status: "done" as const,
-        toolName: "get_contact_information",
+        toolName: "search_content",
       },
       textMessage("t1", "m2", "Answer.", "done", true),
     ];

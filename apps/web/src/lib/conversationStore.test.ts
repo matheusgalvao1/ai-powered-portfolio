@@ -146,7 +146,7 @@ describe("migrateStoredMessages", () => {
         kind: "tool",
         text: "",
         status: "done",
-        toolName: "request_urgent_contact",
+        toolName: "notify_owner",
         toolCallId: "call_1",
         toolLabel: "Passing along your note",
       },

@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildVisitorNote,
-  createUrgentContactModule,
+  createNotifyOwnerModule,
   createToolRegistry,
-  createUrgentContactState,
-  type UrgentContactNotifier,
+  createNotifyOwnerState,
+  type OwnerNotifier,
 } from "@portfolio/tools";
-import { createUrgentContactNotifier } from "./notifier.js";
+import { createOwnerNotifier } from "./notifier.js";
 
 const SESSION = "7c9e6679-742f-40de-944b-e07fc1f90ae7";
 const IP = "203.0.113.10";
@@ -15,19 +15,19 @@ const START = 1_000_000;
 const TEN_MINUTES = 10 * 60 * 1000;
 
 function toolHarness({
-  send = vi.fn<UrgentContactNotifier["send"]>(async () => true),
-  state = createUrgentContactState(),
+  send = vi.fn<OwnerNotifier["send"]>(async () => true),
+  state = createNotifyOwnerState(),
   sessionId = SESSION,
   clientKey = IP,
   now = () => START,
 }: {
-  send?: UrgentContactNotifier["send"];
-  state?: ReturnType<typeof createUrgentContactState>;
+  send?: OwnerNotifier["send"];
+  state?: ReturnType<typeof createNotifyOwnerState>;
   sessionId?: string;
   clientKey?: string;
   now?: () => number;
 } = {}) {
-  const tool = createUrgentContactModule({
+  const tool = createNotifyOwnerModule({
     notifier: { send },
     state,
     now,
@@ -35,7 +35,7 @@ function toolHarness({
   return { tool, send, state };
 }
 
-describe("request_urgent_contact", () => {
+describe("notify_owner", () => {
   it("delivers a note and reports success", async () => {
     const { tool, send } = toolHarness();
 
@@ -90,8 +90,8 @@ describe("request_urgent_contact", () => {
   });
 
   it("caps a client at thirty notes without any global limit", async () => {
-    const state = createUrgentContactState();
-    const send = vi.fn<UrgentContactNotifier["send"]>(async () => true);
+    const state = createNotifyOwnerState();
+    const send = vi.fn<OwnerNotifier["send"]>(async () => true);
 
     for (let index = 0; index < 30; index += 1) {
       const { tool } = toolHarness({
@@ -119,8 +119,8 @@ describe("request_urgent_contact", () => {
   });
 
   it("counts each client separately", async () => {
-    const state = createUrgentContactState();
-    const send = vi.fn<UrgentContactNotifier["send"]>(async () => true);
+    const state = createNotifyOwnerState();
+    const send = vi.fn<OwnerNotifier["send"]>(async () => true);
 
     for (let index = 0; index < 30; index += 1) {
       const { tool } = toolHarness({
@@ -146,7 +146,7 @@ describe("request_urgent_contact", () => {
 
   it("does not consume the limits when delivery fails", async () => {
     const send = vi
-      .fn<UrgentContactNotifier["send"]>()
+      .fn<OwnerNotifier["send"]>()
       .mockResolvedValueOnce(false)
       .mockResolvedValueOnce(true);
     const { tool, state } = toolHarness({ send });
@@ -172,7 +172,7 @@ describe("request_urgent_contact", () => {
   });
 });
 
-describe("urgent contact message", () => {
+describe("owner note", () => {
   it("keeps the visitor's note on one line", () => {
     expect(buildVisitorNote("  I need\n\nhelp\tnow  ")).toBe(
       [
@@ -190,11 +190,11 @@ function fakeFetch(response: Partial<Response>): typeof fetch {
   return vi.fn(async () => response as Response) as unknown as typeof fetch;
 }
 
-describe("urgent contact notifier", () => {
+describe("owner notifier", () => {
   it("is absent when either setting is missing", () => {
-    expect(createUrgentContactNotifier({})).toBeUndefined();
-    expect(createUrgentContactNotifier({ botToken: "123:secret" })).toBeUndefined();
-    expect(createUrgentContactNotifier({ chatId: "42" })).toBeUndefined();
+    expect(createOwnerNotifier({})).toBeUndefined();
+    expect(createOwnerNotifier({ botToken: "123:secret" })).toBeUndefined();
+    expect(createOwnerNotifier({ chatId: "42" })).toBeUndefined();
   });
 
   it("posts to the configured destination", async () => {
@@ -203,7 +203,7 @@ describe("urgent contact notifier", () => {
       status: 200,
       json: async () => ({ ok: true }),
     });
-    const notifier = createUrgentContactNotifier({ botToken: "123:secret", chatId: "42" }, fetchImpl);
+    const notifier = createOwnerNotifier({ botToken: "123:secret", chatId: "42" }, fetchImpl);
 
     await expect(notifier?.send("hello")).resolves.toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -220,7 +220,7 @@ describe("urgent contact notifier", () => {
       status: 400,
       json: async () => ({ ok: false, description: "chat not found: 42" }),
     });
-    const notifier = createUrgentContactNotifier({ botToken: "123:secret", chatId: "42" }, fetchImpl);
+    const notifier = createOwnerNotifier({ botToken: "123:secret", chatId: "42" }, fetchImpl);
 
     await expect(notifier?.send("hello")).resolves.toBe(false);
 
@@ -235,7 +235,7 @@ describe("urgent contact notifier", () => {
     const fetchImpl = vi.fn(async () => {
       throw new TypeError("fetch failed: https://api.telegram.org/bot123:secret/sendMessage");
     }) as unknown as typeof fetch;
-    const notifier = createUrgentContactNotifier({ botToken: "123:secret", chatId: "42" }, fetchImpl);
+    const notifier = createOwnerNotifier({ botToken: "123:secret", chatId: "42" }, fetchImpl);
 
     await expect(notifier?.send("hello")).resolves.toBe(false);
 

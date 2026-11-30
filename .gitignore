@@ -15,6 +15,7 @@ prd-ai-powered-portfolio.md
 # (contains name, DOB, email, etc.); regenerate locally with `pnpm sync:content`
 knowledge/knowledge-base.md
 knowledge/content.sha
+knowledge/content.json
 # Private content checkout used locally by `pnpm sync:content`
 private-content/
 # Curated project artifact for the list_projects tool; regenerate with
