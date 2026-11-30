@@ -264,12 +264,14 @@ const searchDefinition: ToolDefinition = {
     "- Use search_content for questions about what Matheus has built, what he " +
     "taught, his experience, or whether he has worked with a technology. Pass " +
     "`collection` when you know it (for example `projects` or " +
-    "`learning-paths`). If the results do not directly match, do not stop at " +
-    "no: search again with the broader capability or mechanism you are trying " +
-    "to match (not the product name), then identify the closest transferable " +
-    "capability, say what is similar and what is different, and never imply the " +
-    "technologies are equivalent. Read only the sections you need; do not dump " +
-    "the corpus or list every result.\n\n",
+    "`learning-paths`). Use at most two searches for a question. If the first " +
+    "results do not directly match, search once more with the broader " +
+    "capability or mechanism (not the product name), then identify the closest " +
+    "transferable capability, say what is similar and what is different, and " +
+    "never imply the technologies are equivalent. If the second search still " +
+    "has no direct match, answer from the closest result instead of searching " +
+    "again. Read at most one section unless the question genuinely spans " +
+    "multiple topics, and do not dump the corpus or list every result.\n\n",
   order: 20,
   inputSchema: searchInputSchema,
 };
@@ -284,9 +286,10 @@ const readDefinition: ToolDefinition = {
   uiLabel: "Reading content",
   guidance:
     "- Use read_content with an id from search_content, and a sectionId when the " +
-    "search result points at one section. Do not read documents the visitor did " +
-    "not ask about. If the response is an outline, pick the section that answers " +
-    "the question instead of reading the whole document.\n\n",
+    "search result points at one section. Read at most one document or section " +
+    "per question unless the question genuinely spans multiple topics, and do " +
+    "not read documents the visitor did not ask about. If the response is an " +
+    "outline, pick the one section that answers the question.\n\n",
   order: 30,
   inputSchema: readInputSchema,
 };
