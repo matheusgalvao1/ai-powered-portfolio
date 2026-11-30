@@ -16,7 +16,7 @@ function toolModule(
   const resolved: ToolDefinition = {
     description: `${definition.name} description`,
     uiLabel: `Using ${definition.name}`,
-    guidance: `### ${definition.name}\n\n- Rules.\n\n`,
+    guidance: "- Rules.\n\n",
     order: 0,
     inputSchema: z.object({}),
     ...definition,
@@ -55,7 +55,7 @@ describe("guidanceSections", () => {
       toolModule({ name: "b", order: 20 }),
     ]);
 
-    expect(sections[0]?.text).toBe("sees b\n\n");
+    expect(sections[0]?.text).toBe("### a\n\nsees b\n\n");
   });
 });
 

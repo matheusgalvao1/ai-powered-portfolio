@@ -24,10 +24,12 @@ export type ToolDefinition = {
   // Short, user-facing activity label shown in the chat timeline in place of
   // the raw tool name. Required so a new tool cannot ship without one.
   uiLabel: string;
-  // The rules the model reads under "## Tools" in the system prompt. A
-  // function form receives the names of the tools registered alongside this
-  // one, for guidance that has to adapt (ask_user's urgent-contact exception,
-  // for example). Text must end with a blank line so sections concatenate.
+  // The rules the model reads under this tool's heading in the system prompt.
+  // The heading itself is generated from `name`, so a rename cannot leave the
+  // section title out of sync. A function form receives the names of the tools
+  // registered alongside this one, for guidance that has to adapt (ask_user's
+  // urgent-contact exception, for example). Text ends with a blank line so
+  // consecutive sections are separated.
   guidance: string | ((available: ReadonlySet<string>) => string);
   // Where this section appears in the prompt. Data tools come first, then
   // conversation tools, independent of the order the roster lists them in.

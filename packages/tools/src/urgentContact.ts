@@ -90,7 +90,6 @@ const definition: ToolDefinition = {
       : "say you cannot share another way to reach him";
 
     return (
-      "### request_urgent_contact\n\n" +
       [
         "- When a visitor asks to reach Matheus urgently, first decide whether their message already contains a note worth sending: something specific Matheus could act on, such as who they are, the role or topic, and what they want. If it only says they need to reach him, ask one short plain-text question for the missing detail — \"What would you like me to pass along to Matheus?\" — and end your turn. Do not use ask_user for an open-ended message; it is for choosing between options. If their message is already a clear note, do not ask for it again.",
         "- Once the note is clear, use ask_user to confirm before notifying: ask \"Ready for me to pass your note along to Matheus?\" with options \"Yes, pass it along\" and \"No, not now\". Only after an explicit yes in the visitor's latest message, call request_urgent_contact with the note in the visitor's own words — no greeting or commentary from you, no details they did not say. If they have already explicitly confirmed, call it directly. Never call it because you judged a message urgent, and do not call it more than once for the same note.",

@@ -192,7 +192,6 @@ const listDefinition: ToolDefinition = {
     "topics and public link. Use get_learning_path_details for the full path.",
   uiLabel: "Reviewing learning paths",
   guidance:
-    "### list_learning_paths\n\n" +
     "- Use list_learning_paths when someone asks what Matheus has taught, what " +
     "curriculum he designed, or whether a topic appears in his teaching. Learning " +
     "paths are CodeSignal curriculum he authored: describe them as teaching " +
@@ -212,7 +211,6 @@ const detailsDefinition: ToolDefinition = {
     "the question.",
   uiLabel: "Reading a learning path",
   guidance:
-    "### get_learning_path_details\n\n" +
     "- Use get_learning_path_details with an id from list_learning_paths to read " +
     "one path in full, including its courses. Do not read paths the visitor did " +
     "not ask about.\n\n",

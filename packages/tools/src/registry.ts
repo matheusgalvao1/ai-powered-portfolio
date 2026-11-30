@@ -86,14 +86,20 @@ export function guidanceSections(
   const available = new Set(modules.map(({ definition }) => definition.name));
 
   return modules
-    .map(({ definition }) => ({
-      name: definition.name,
-      order: definition.order,
-      text:
+    .map(({ definition }) => {
+      const body =
         typeof definition.guidance === "string"
           ? definition.guidance
-          : definition.guidance(available),
-    }))
+          : definition.guidance(available);
+
+      // The heading is derived from the tool name rather than repeated inside
+      // the guidance, so a rename cannot leave a stale section title.
+      return {
+        name: definition.name,
+        order: definition.order,
+        text: `### ${definition.name}\n\n${body}`,
+      };
+    })
     .sort(
       (left, right) =>
         left.order - right.order || left.name.localeCompare(right.name),

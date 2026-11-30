@@ -42,7 +42,6 @@ const definition: ToolDefinition = {
   // The urgent-contact confirmation is the one exception to "questions only
   // for ambiguity", so it is mentioned only when that tool exists.
   guidance: (available) =>
-    "### ask_user\n\n" +
     "- Use ask_user to ask a question with two to four short options when the " +
     "visitor's request is genuinely ambiguous, for example which project, role, " +
     "or time period they mean" +

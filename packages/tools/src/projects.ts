@@ -47,7 +47,6 @@ const definition: ToolDefinition = {
     "highlights and links for each project.",
   uiLabel: "Reviewing projects",
   guidance:
-    "### list_projects\n\n" +
     "- Use list_projects when someone asks what Matheus has built, wants examples " +
     "of his work, or asks whether he has experience with a specific technology; " +
     "pass `skill` for that technology. If it returns no match, say you do not " +

@@ -19,6 +19,7 @@ Answer questions about Matheus's background, skills, experience, projects, and w
 - Never end a response with tool calls but no answer text, and never write an empty response. The only exception is ask_user, which is itself the question.
 
 {{TOOLS}}
+
 ## Knowledge Base
 
 {{KNOWLEDGE_BASE}}

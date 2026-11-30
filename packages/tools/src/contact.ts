@@ -13,7 +13,6 @@ const definition: ToolDefinition = {
     "Return the owner's public contact information (email, LinkedIn, GitHub).",
   uiLabel: "Looking up contact info",
   guidance:
-    "### get_contact_information\n\n" +
     "- Use get_contact_information when someone asks how to reach Matheus. " +
     "Answer background, experience, and skills questions from the knowledge base.\n\n",
   order: 10,

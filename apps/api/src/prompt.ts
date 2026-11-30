@@ -15,9 +15,11 @@ export function buildSystemPrompt({
   toolSections: ToolGuidanceSection[];
 }): string {
   const template = readFileSync(systemPromptPath, "utf8");
-  const guidance = toolSections.map((section) => section.text).join("");
+  // Sections are concatenated with their own trailing blank lines; trimming the
+  // last one lets the template own the spacing before the next heading.
+  const guidance = toolSections.map((section) => section.text).join("").trimEnd();
 
   return template
-    .replace("{{TOOLS}}\n", guidance)
+    .replace("{{TOOLS}}", guidance)
     .replace("{{KNOWLEDGE_BASE}}", () => knowledgeBase.trim());
 }
