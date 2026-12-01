@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createPostgresSessionStore } from "./postgresStore.js";
+import { OTHER_ANSWER_RESULT } from "@portfolio/shared";
 import { DuplicateToolResultError } from "./sessionStore.js";
 import { migratePostgres } from "./postgresMigrations.js";
 import { Client } from "pg";
@@ -296,4 +297,61 @@ describe.skipIf(!DATABASE_URL)("Postgres SessionStore integration", () => {
       await store.close();
     }
   }, 30_000);
+
+  it("leaves the seeded opening out of titles and counts, and counts a picked option", async () => {
+    const store = createPostgresSessionStore({ connectionString: DATABASE_URL! });
+    try {
+      await store.appendMessages(SESSION_ID, [
+        { role: "user", content: "Hi", origin: "welcome" },
+        {
+          role: "assistant",
+          content: "Hello, I am the assistant.",
+          toolCalls: [{ id: "call_welcome", name: "ask_user", arguments: "{}" }],
+          origin: "welcome",
+        },
+        { role: "tool", toolCallId: "call_welcome", name: "ask_user", content: "Two" },
+      ]);
+      await store.appendMessage(SESSION_ID, "assistant", "Here is two.");
+      await store.appendMessages(OTHER_SESSION_ID, [
+        { role: "user", content: "Hi", origin: "welcome" },
+        {
+          role: "assistant",
+          content: "Hello, I am the assistant.",
+          toolCalls: [{ id: "call_welcome", name: "ask_user", arguments: "{}" }],
+          origin: "welcome",
+        },
+        {
+          role: "tool",
+          toolCallId: "call_welcome",
+          name: "ask_user",
+          content: OTHER_ANSWER_RESULT,
+        },
+        { role: "user", content: "Does he know Kubernetes?" },
+      ]);
+
+      const overview = await store.dashboardOverview("all");
+      expect(overview.messagesInRange).toBe(3);
+      const bySession = new Map(
+        overview.conversations.map((entry) => [entry.sessionId, entry]),
+      );
+      expect(bySession.get(SESSION_ID)).toMatchObject({
+        title: "Two",
+        messageCount: 2,
+        latestMessage: "Here is two.",
+      });
+      expect(bySession.get(OTHER_SESSION_ID)).toMatchObject({
+        title: "Does he know Kubernetes?",
+        messageCount: 1,
+      });
+      expect(
+        (await store.loadConversation(SESSION_ID))?.messages.map((row) => row.origin),
+      ).toEqual(["welcome", "welcome", undefined, undefined]);
+      expect(
+        (await store.loadModelContext(SESSION_ID)).rows.map((row) => row.content),
+      ).toEqual(["Hi", "Hello, I am the assistant.", "Two", "Here is two."]);
+    } finally {
+      await store.close();
+    }
+  }, 30_000);
 });
+

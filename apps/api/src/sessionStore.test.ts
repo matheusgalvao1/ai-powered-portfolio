@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import { OTHER_ANSWER_RESULT } from "@portfolio/shared";
 import { createSessionStore, DuplicateToolResultError } from "./sessionStore.js";
 
 const UUID = "7c9e6679-742f-40de-944b-e07fc1f90ae7";
@@ -492,6 +493,115 @@ describe("createSessionStore", () => {
         expect((await reopened.loadConversation(UUID))?.messages).toHaveLength(4);
       } finally {
         await reopened.close();
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  const OPENING = [
+    { role: "user" as const, content: "Hi", origin: "welcome" as const },
+    {
+      role: "assistant" as const,
+      content: "Hello, I am the assistant.",
+      toolCalls: [
+        {
+          id: "call_welcome",
+          name: "ask_user",
+          arguments: JSON.stringify({ question: "Where to start?", options: ["One", "Two"] }),
+        },
+      ],
+      origin: "welcome" as const,
+    },
+  ];
+
+  it("leaves the seeded opening out of titles and counts, and counts a picked option", async () => {
+    const { store } = makeStore();
+    await store.appendMessages(UUID, [
+      ...OPENING,
+      { role: "tool", toolCallId: "call_welcome", name: "ask_user", content: "Two" },
+    ]);
+    await store.appendMessage(UUID, "assistant", "Here is two.");
+
+    const overview = await store.dashboardOverview("all");
+    expect(overview.messagesInRange).toBe(2);
+    expect(overview.conversations[0]).toMatchObject({
+      title: "Two",
+      messageCount: 2,
+      latestMessage: "Here is two.",
+    });
+
+    // The model still reads the opening.
+    expect((await store.loadModelContext(UUID)).rows.map((row) => row.content)).toEqual([
+      "Hi",
+      "Hello, I am the assistant.",
+      "Two",
+      "Here is two.",
+    ]);
+    expect(
+      (await store.loadConversation(UUID))?.messages.map((row) => row.origin),
+    ).toEqual(["welcome", "welcome", undefined, undefined]);
+  });
+
+  it("titles a conversation from a typed first reply, not from the note that closes the question", async () => {
+    const { store } = makeStore();
+    await store.appendMessages(UUID, [
+      ...OPENING,
+      {
+        role: "tool",
+        toolCallId: "call_welcome",
+        name: "ask_user",
+        content: OTHER_ANSWER_RESULT,
+      },
+      { role: "user", content: "Does he know Kubernetes?" },
+    ]);
+
+    const overview = await store.dashboardOverview("all");
+    expect(overview.conversations[0]).toMatchObject({
+      title: "Does he know Kubernetes?",
+      messageCount: 1,
+      latestMessage: "Does he know Kubernetes?",
+    });
+  });
+
+  it("adds the origin column to a database that already has the tool columns", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "portfolio-store-"));
+    const dbPath = join(directory, "sessions.db");
+    try {
+      const earlier = new DatabaseSync(dbPath);
+      earlier.exec(`
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          summary TEXT,
+          summary_through_seq INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE messages (
+          session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          seq INTEGER NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'summary', 'tool')),
+          content TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          tool_calls TEXT,
+          tool_call_id TEXT,
+          tool_name TEXT,
+          PRIMARY KEY (session_id, seq)
+        );
+        INSERT INTO sessions VALUES ('${UUID}', '2026-01-01', '2026-01-01', NULL, 0);
+        INSERT INTO messages VALUES ('${UUID}', 1, 'user', 'q1', '2026-01-01', NULL, NULL, NULL);
+      `);
+      earlier.close();
+
+      const store = createSessionStore({ dbPath });
+      try {
+        await store.appendMessages(OTHER_UUID, OPENING);
+        expect((await store.dashboardOverview("all")).messagesInRange).toBe(1);
+        expect(
+          (await store.loadConversation(OTHER_UUID))?.messages[0]?.origin,
+        ).toBe("welcome");
+      } finally {
+        await store.close();
       }
     } finally {
       await rm(directory, { recursive: true, force: true });

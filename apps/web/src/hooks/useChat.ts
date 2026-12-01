@@ -4,6 +4,7 @@ import {
   ChatRequestSchema,
   ChatStreamEventSchema,
   parseSseFrames,
+  WELCOME_GREETING,
 } from "@portfolio/shared";
 import { API_BASE_URL, API_KEY } from "../lib/apiConfig.js";
 import {
@@ -57,10 +58,8 @@ type PendingStreamOp =
   | { kind: "text"; messageId?: string; value: string }
   | { kind: "apply"; apply: (messages: UiMessage[]) => UiMessage[] };
 
-const WELCOME_MESSAGE =
-  "Hi! I'm Matheus's portfolio assistant. Ask me about his experience, " +
-  "skills, projects, or how to get in touch — I'll answer from his " +
-  "knowledge base, not guesses.";
+// Shared with the API, which writes the same greeting into the history.
+const WELCOME_MESSAGE = WELCOME_GREETING;
 
 function titleFromMessage(text: string): string {
   return text.length > 48 ? `${text.slice(0, 48).trimEnd()}…` : text;

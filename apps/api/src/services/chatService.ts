@@ -10,6 +10,7 @@ import type { PortfolioAgent } from "../agent.js";
 import {
   DuplicateToolResultError,
   type ModelContext,
+  type NewMessage,
   type SessionStore,
 } from "../sessionStore.js";
 import type { BudgetLedger } from "../budget.js";
@@ -19,6 +20,8 @@ import {
   readVisitorInput,
   type VisitorInput,
 } from "../context/question.js";
+import { asContextRows, type ContextRow } from "../context/turns.js";
+import { isNewConversation, welcomeOpening } from "../context/welcome.js";
 import { buildWindow } from "../context/window.js";
 import { PdfAttachmentError, validatePdfAttachments } from "./pdfAttachments.js";
 
@@ -51,10 +54,14 @@ export function createChatService({
   agent,
   store,
   ledger,
+  opening = welcomeOpening,
 }: {
   agent: PortfolioAgent;
   store: SessionStore;
   ledger: BudgetLedger;
+  // What a new conversation starts with before the visitor's first reply.
+  // The default is the greeting and starter question the client shows.
+  opening?: () => NewMessage[];
 }): ChatService {
   return {
     // The session lives server-side: history is loaded from the store and
@@ -111,18 +118,31 @@ export function createChatService({
         // reply is its answer. If another request answered that question in
         // the meantime the write is refused; read the history again, where
         // the question is now closed, and store a plain message.
+        //
+        // A conversation with nothing stored yet first gets the opening the
+        // visitor saw on screen, so their first reply is read as the answer
+        // to the starter question. The opening and the reply are one write.
         let context: ModelContext;
+        let history: ContextRow[];
         let input: VisitorInput;
         for (let attempt = 0; ; attempt += 1) {
           context = await store.loadModelContext(sessionId);
+          const openingRows = isNewConversation(context) ? opening() : [];
+          history = [
+            ...context.rows,
+            ...asContextRows(openingRows, context.rows.at(-1)?.seq ?? 0),
+          ];
           input = readVisitorInput({
-            open: findOpenQuestion(context.rows),
+            open: findOpenQuestion(history),
             message,
             storedMessage: message + attachmentNote,
             hasAttachments: (attachments?.length ?? 0) > 0,
           });
           try {
-            await store.appendMessages(sessionId, input.rows);
+            await store.appendMessages(sessionId, [
+              ...openingRows,
+              ...input.rows,
+            ]);
             break;
           } catch (error) {
             if (error instanceof DuplicateToolResultError && attempt === 0) {
@@ -139,16 +159,10 @@ export function createChatService({
         const window = buildWindow(
           input.answer
             ? [
-                ...context.rows,
-                {
-                  seq: (context.rows.at(-1)?.seq ?? 0) + 1,
-                  role: "tool" as const,
-                  content: input.answer.content,
-                  toolCallId: input.answer.toolCallId,
-                  toolName: input.answer.name,
-                },
+                ...history,
+                ...asContextRows([input.answer], history.at(-1)?.seq ?? 0),
               ]
-            : context.rows,
+            : history,
           context.summary,
           contextConfig.historyHardCapTokens,
         );

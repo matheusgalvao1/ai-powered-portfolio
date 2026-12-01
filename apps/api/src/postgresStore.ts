@@ -1,13 +1,16 @@
 import { Pool } from "pg";
-import { UUID_PATTERN, type ConversationMessage } from "@portfolio/shared";
+import { UUID_PATTERN } from "@portfolio/shared";
 import {
+  countedMessageSql,
   DuplicateToolResultError,
   dropPartialLeadingTurn,
   toModelContextRow,
   toStoredColumns,
   toStoredConversationMessage,
+  visitorAuthoredSql,
   type ConversationSummary,
   type DashboardOverview,
+  type NewMessage,
   type SessionStore,
   type StoredConversation,
 } from "./sessionStore.js";
@@ -24,6 +27,7 @@ type QueryRow = {
   tool_calls?: string | null;
   tool_call_id?: string | null;
   tool_name?: string | null;
+  origin?: string | null;
   created_at?: string;
   updated_at?: string;
   summary?: string | null;
@@ -87,11 +91,10 @@ export function createPostgresSessionStore({
   async function loadSummaries(since: string | null): Promise<ConversationSummary[]> {
     const query = `
       SELECT s.id, s.created_at, s.updated_at,
-        COUNT(m.seq) FILTER (WHERE m.role IN ('user', 'assistant') AND m.content <> '') AS message_count,
-        (SELECT content FROM messages WHERE session_id = s.id AND role = 'user'
+        COUNT(m.seq) FILTER (WHERE ${countedMessageSql("m")}) AS message_count,
+        (SELECT content FROM messages WHERE session_id = s.id AND ${visitorAuthoredSql()}
           ORDER BY seq ASC LIMIT 1) AS title,
-        (SELECT content FROM messages WHERE session_id = s.id AND role IN ('user', 'assistant')
-            AND content <> ''
+        (SELECT content FROM messages WHERE session_id = s.id AND ${countedMessageSql()}
           ORDER BY seq DESC LIMIT 1) AS latest_message
       FROM sessions s
       LEFT JOIN messages m ON m.session_id = s.id
@@ -116,7 +119,7 @@ export function createPostgresSessionStore({
   // the reservation back with it.
   async function insertMessages(
     sessionId: string,
-    messages: readonly ConversationMessage[],
+    messages: readonly NewMessage[],
   ): Promise<void> {
     assertSessionId(sessionId);
     if (messages.length === 0) {
@@ -154,12 +157,12 @@ export function createPostgresSessionStore({
          RETURNING id, next_message_seq - $3::bigint AS first_seq
        )
        INSERT INTO messages
-         (session_id, seq, role, content, created_at, tool_calls, tool_call_id, tool_name)
+         (session_id, seq, role, content, created_at, tool_calls, tool_call_id, tool_name, origin)
        SELECT a.id, a.first_seq + r.ord - 1, r.role, r.content, $2,
-              r.tool_calls, r.tool_call_id, r.tool_name
+              r.tool_calls, r.tool_call_id, r.tool_name, r.origin
        FROM allocated a,
-            unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::text[])
-              WITH ORDINALITY AS r(role, content, tool_calls, tool_call_id, tool_name, ord)`,
+            unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[])
+              WITH ORDINALITY AS r(role, content, tool_calls, tool_call_id, tool_name, origin, ord)`,
       [
         sessionId,
         timestamp,
@@ -169,6 +172,7 @@ export function createPostgresSessionStore({
         columns.map((column) => column.toolCalls),
         columns.map((column) => column.toolCallId),
         columns.map((column) => column.toolName),
+        columns.map((column) => column.origin),
       ],
     );
   }
@@ -327,11 +331,11 @@ export function createPostgresSessionStore({
           : pool.query<QueryRow>("SELECT COUNT(*) AS count FROM sessions"),
         since
           ? pool.query<QueryRow>(
-              "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant') AND content <> '' AND created_at >= $1",
+              `SELECT COUNT(*) AS count FROM messages WHERE ${countedMessageSql()} AND created_at >= $1`,
               [since],
             )
           : pool.query<QueryRow>(
-              "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant') AND content <> ''",
+              `SELECT COUNT(*) AS count FROM messages WHERE ${countedMessageSql()}`,
             ),
         loadSummaries(since),
       ]);
@@ -348,7 +352,7 @@ export function createPostgresSessionStore({
       const [sessionResult, messagesResult] = await Promise.all([
         pool.query<QueryRow>("SELECT created_at, updated_at FROM sessions WHERE id = $1", [sessionId]),
         pool.query<QueryRow>(
-          "SELECT seq, role, content, created_at, tool_calls, tool_name FROM messages WHERE session_id = $1 ORDER BY seq ASC",
+          "SELECT seq, role, content, created_at, tool_calls, tool_name, origin FROM messages WHERE session_id = $1 ORDER BY seq ASC",
           [sessionId],
         ),
       ]);
@@ -366,6 +370,7 @@ export function createPostgresSessionStore({
             created_at: row.created_at!,
             tool_calls: row.tool_calls,
             tool_name: row.tool_name,
+            origin: row.origin,
           }),
         ),
       } satisfies StoredConversation;

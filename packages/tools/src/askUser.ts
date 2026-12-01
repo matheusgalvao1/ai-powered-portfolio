@@ -56,7 +56,10 @@ const definition: ToolDefinition = {
     "back as the result of the call: the option they picked, or a note that they " +
     "answered in their own words, followed by their message. An answer in their " +
     "own words is a normal reply, not an error, so respond to what they " +
-    "wrote.\n\n",
+    "wrote. Every conversation opens with a fixed greeting and starter menu, " +
+    "which appear in your history as an ask_user call. That menu is part of " +
+    "the interface, not an example of when to ask: do not offer menus " +
+    "otherwise.\n\n",
   order: 50,
   inputSchema,
   terminal: "question",
