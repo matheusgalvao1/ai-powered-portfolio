@@ -100,6 +100,7 @@ body {
 
 .app {
   height: var(--app-height, 100dvh);
+  position: relative;
 }
 
 .sidebar-toggle {
@@ -375,7 +376,7 @@ body {
 }
 
 .sidebar-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 1;
   background: var(--backdrop);
