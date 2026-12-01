@@ -2,12 +2,13 @@ import {
   createInitialState,
   createOpenAICompatibleStep,
   runAgentLoop,
+  withOwnToolCallIds,
   type AgentState,
   type EmitFn,
   type ModelProvider,
   type UserAttachment,
 } from "@portfolio/agent";
-import type { ConversationMessage } from "@portfolio/shared";
+import type { ConversationMessage, TurnRecord } from "@portfolio/shared";
 import type { PortfolioToolset } from "./tools.js";
 
 type PortfolioAgentOptions = {
@@ -36,6 +37,9 @@ export type PortfolioAgentContext = {
   // limits. Neither reaches the model.
   sessionId: string;
   clientKey: string;
+  // Receives each model step's transcript rows as soon as the step is whole,
+  // so the chat service can store them while the turn is still running.
+  record?: ((records: TurnRecord[]) => Promise<void>) | undefined;
 };
 
 export type PortfolioAgent = {
@@ -60,19 +64,23 @@ export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioA
         clientKey: context.clientKey,
       });
 
-      const step = createOpenAICompatibleStep({
-        provider: options.provider,
-        apiKey: options.apiKey,
-        baseUrl: options.baseUrl,
-        modelId: options.modelId,
-        supportsNativePdf: options.supportsNativePdf,
-        systemPrompt: options.systemPrompt,
-        toolSpecs: registry.specs(),
-        siteUrl: options.siteUrl,
-        siteName: options.siteName,
-        maxOutputTokens: options.maxOutputTokens,
-        temperature: options.temperature,
-      });
+      // Tool call ids are stored and replayed, so they must be unique within
+      // a conversation whatever the provider sends.
+      const step = withOwnToolCallIds(
+        createOpenAICompatibleStep({
+          provider: options.provider,
+          apiKey: options.apiKey,
+          baseUrl: options.baseUrl,
+          modelId: options.modelId,
+          supportsNativePdf: options.supportsNativePdf,
+          systemPrompt: options.systemPrompt,
+          toolSpecs: registry.specs(),
+          siteUrl: options.siteUrl,
+          siteName: options.siteName,
+          maxOutputTokens: options.maxOutputTokens,
+          temperature: options.temperature,
+        }),
+      );
 
       return runAgentLoop(
         createInitialState(message, context.messages, attachments, context.summary),
@@ -82,6 +90,7 @@ export function createPortfolioAgent(options: PortfolioAgentOptions): PortfolioA
           maxIterations: options.maxIterations,
           maxToolCalls: options.maxToolCalls,
           signal,
+          record: context.record,
         },
         emit,
       );

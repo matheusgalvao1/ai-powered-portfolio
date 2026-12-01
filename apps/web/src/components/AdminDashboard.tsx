@@ -25,9 +25,11 @@ type StoredConversation = {
   updatedAt: string;
   messages: Array<{
     seq: number;
-    role: "user" | "assistant" | "summary";
+    role: "user" | "assistant" | "summary" | "tool";
     content: string;
     createdAt: string;
+    // Tool rows: the tool that produced this result.
+    toolName?: string;
   }>;
 };
 
@@ -295,15 +297,33 @@ export function AdminDashboard() {
               <div className="admin-transcript" aria-live="polite">
                 {loadingTranscript ? (
                   <p className="admin-empty">Loading transcript…</p>
-                ) : transcript?.messages.map((message) => (
-                  <article className={`admin-message ${message.role}`} key={message.seq}>
-                    <div className="admin-message-meta">
-                      <span>{message.role === "user" ? "Visitor" : message.role === "assistant" ? "Assistant" : "Summary"}</span>
-                      <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
-                    </div>
-                    <p>{message.content}</p>
-                  </article>
-                ))}
+                ) : transcript?.messages
+                  // An assistant row that only requested tools has no text;
+                  // the tool rows after it show what it did.
+                  .filter(
+                    (message) =>
+                      message.role === "tool" || message.content.trim().length > 0,
+                  )
+                  .map((message) =>
+                    message.role === "tool" ? (
+                      // Collapsed: a result can be a whole knowledge-base section.
+                      <details className="admin-message tool" key={message.seq}>
+                        <summary className="admin-message-meta">
+                          <span>Tool · {message.toolName || "unknown"}</span>
+                          <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
+                        </summary>
+                        <p>{message.content}</p>
+                      </details>
+                    ) : (
+                      <article className={`admin-message ${message.role}`} key={message.seq}>
+                        <div className="admin-message-meta">
+                          <span>{message.role === "user" ? "Visitor" : message.role === "assistant" ? "Assistant" : "Summary"}</span>
+                          <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
+                        </div>
+                        <p>{message.content}</p>
+                      </article>
+                    ),
+                  )}
               </div>
             </>
           ) : (

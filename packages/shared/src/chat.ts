@@ -14,13 +14,24 @@ export const MAX_MESSAGE_CHARS = 8_000;
 // rule out traversal/collision games.
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Server-side history entry shape (not part of the wire request anymore —
-// the conversation lives in the session store).
-export const ConversationMessageSchema = z.object({
-  role: z.enum(["user", "assistant"]),
-  content: z.string(),
-});
-export type ConversationMessage = z.infer<typeof ConversationMessageSchema>;
+// One tool call the assistant requested. `arguments` is the JSON text the
+// model wrote, kept verbatim so a replayed call is exactly what it issued.
+export type StoredToolCall = {
+  id: string;
+  name: string;
+  arguments: string;
+};
+
+// Server-side history entry shape (not part of the wire request — the
+// conversation lives in the session store). A tool row always follows the
+// assistant row that requested it; `toolCallId` pairs the two.
+export type ConversationMessage =
+  | { role: "user"; content: string }
+  | { role: "assistant"; content: string; toolCalls?: StoredToolCall[] }
+  | { role: "tool"; toolCallId: string; name: string; content: string };
+
+// What one turn adds to the transcript besides the visitor's own message.
+export type TurnRecord = Exclude<ConversationMessage, { role: "user" }>;
 
 // Attachments are base64 payloads sent inline in the request body. Images
 // become multimodal content parts; text files are inlined into the prompt and

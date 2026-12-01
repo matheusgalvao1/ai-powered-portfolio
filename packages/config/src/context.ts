@@ -3,7 +3,9 @@ import { modelConfig } from "./model.js";
 // Conversation-memory budgets. These bound cost, not the model window: every
 // agent step re-bills the whole prompt against the daily token budgets.
 // Compaction folds older turns into a summary once the model-facing history
-// reaches the trigger, and keeps the newest turns word for word.
+// reaches the trigger, and keeps the newest turns word for word. The history
+// includes tool calls and their results, which is why these are larger than a
+// text-only transcript would need.
 function numberFromEnv(name: string, fallback: number): number {
   const raw = process.env[name];
   return raw === undefined || raw === "" ? fallback : Number(raw);
@@ -11,13 +13,13 @@ function numberFromEnv(name: string, fallback: number): number {
 
 export const contextConfig = {
   // Start compacting when summary + verbatim history reaches this.
-  historyTriggerTokens: numberFromEnv("HISTORY_TRIGGER_TOKENS", 12_000),
+  historyTriggerTokens: numberFromEnv("HISTORY_TRIGGER_TOKENS", 16_000),
   // Fold until summary + verbatim history is at or below this.
-  historyTargetTokens: numberFromEnv("HISTORY_TARGET_TOKENS", 6_000),
+  historyTargetTokens: numberFromEnv("HISTORY_TARGET_TOKENS", 8_000),
   // Newest turns that are never folded.
   historyMinVerbatimTurns: numberFromEnv("HISTORY_MIN_VERBATIM_TURNS", 2),
   // Most history ever sent in one request.
-  historyHardCapTokens: numberFromEnv("HISTORY_HARD_CAP_TOKENS", 24_000),
+  historyHardCapTokens: numberFromEnv("HISTORY_HARD_CAP_TOKENS", 32_000),
   // Most history folded in one summarizer call.
   compactionMaxFoldTokens: numberFromEnv("COMPACTION_MAX_FOLD_TOKENS", 12_000),
   // Kill switch for writing new summaries; the loader still honours one.

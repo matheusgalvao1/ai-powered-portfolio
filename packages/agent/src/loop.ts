@@ -1,11 +1,17 @@
 import { randomUUID } from "node:crypto";
-import type { ConversationMessage } from "@portfolio/shared";
+import type {
+  ConversationMessage,
+  StoredToolCall,
+  TurnRecord,
+} from "@portfolio/shared";
 import type {
   AgentLoopDeps,
   AgentMessage,
   AgentQuestion,
   AgentState,
   EmitFn,
+  StepFn,
+  ToolUseRequest,
   UserAttachment,
   UserContentPart,
 } from "./types.js";
@@ -58,22 +64,52 @@ function createUserMessage(
   return { role: "user", content: parts };
 }
 
-// The store keeps one row per assistant text message so the UI and admin
-// transcript can preserve boundaries. Providers generally expect alternating
-// roles, and the tool calls that originally separated these messages are not
-// persisted, so merge adjacent assistant rows back into one native message
-// when rebuilding the model-facing history.
+// The store keeps one row per model response, plus one row per tool result.
+// Rows written before tool calls were stored have no calls between them, and
+// providers generally expect alternating roles, so adjacent assistant rows are
+// merged back into one native message. A row that carries tool calls is never
+// merged into: its results must follow it directly.
 function conversationToMessages(
   conversation: ConversationMessage[],
 ): AgentMessage[] {
   const messages: AgentMessage[] = [];
 
   for (const entry of conversation) {
+    if (entry.role === "tool") {
+      messages.push({
+        role: "tool",
+        tool_call_id: entry.toolCallId,
+        name: entry.name,
+        content: entry.content,
+      });
+      continue;
+    }
+
+    if (entry.role === "user") {
+      messages.push({ role: "user", content: entry.content });
+      continue;
+    }
+
+    const toolCalls = (entry.toolCalls ?? []).map((call) => ({
+      id: call.id,
+      type: "function" as const,
+      function: { name: call.name, arguments: call.arguments },
+    }));
     const last = messages[messages.length - 1];
-    if (entry.role === "assistant" && last?.role === "assistant") {
-      last.content = `${last.content}\n\n${entry.content}`;
+
+    if (last?.role === "assistant" && last.tool_calls === undefined) {
+      last.content = [last.content, entry.content]
+        .filter((part) => part.length > 0)
+        .join("\n\n");
+      if (toolCalls.length > 0) {
+        last.tool_calls = toolCalls;
+      }
     } else {
-      messages.push({ role: entry.role, content: entry.content });
+      messages.push({
+        role: "assistant",
+        content: entry.content,
+        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+      });
     }
   }
 
@@ -275,6 +311,7 @@ export async function runAgentLoop(
         state.truncated = true;
         console.warn(`[agent] answer hit the max_tokens cap at step ${state.steps}`);
       }
+      await deps.record?.([{ role: "assistant", content: response.text }]);
       return state;
     }
 
@@ -288,16 +325,51 @@ export async function runAgentLoop(
       })),
     });
 
+    // What this step adds to the stored transcript: the assistant row with the
+    // calls that got a result, then those results. Reported in one batch once
+    // the step is whole, so a call is never stored without its result.
+    const stepContent = response.text.trim().length > 0 ? response.text : "";
+    const recordedCalls: StoredToolCall[] = [];
+    const recordedResults: TurnRecord[] = [];
+    const recordResult = (call: ToolUseRequest, content: string) => {
+      recordedCalls.push({
+        id: call.toolUseId,
+        name: call.name,
+        arguments: JSON.stringify(call.input ?? {}),
+      });
+      recordedResults.push({
+        role: "tool",
+        toolCallId: call.toolUseId,
+        name: call.name,
+        content,
+      });
+    };
+    const recordStep = async () => {
+      if (recordedCalls.length === 0 && stepContent.length === 0) {
+        return;
+      }
+      await deps.record?.([
+        {
+          role: "assistant",
+          content: stepContent,
+          ...(recordedCalls.length > 0 ? { toolCalls: recordedCalls } : {}),
+        },
+        ...recordedResults,
+      ]);
+    };
+
     for (const call of response.toolUses) {
       if (state.toolCallsUsed >= deps.maxToolCalls) {
+        const content =
+          "Tool call budget for this request is exhausted. Write your complete answer now " +
+          "as plain text, with no tool calls.";
         state.messages.push({
           role: "tool",
           tool_call_id: call.toolUseId,
           name: call.name,
-          content:
-            "Tool call budget for this request is exhausted. Write your complete answer now " +
-            "as plain text, with no tool calls.",
+          content,
         });
+        recordResult(call, content);
         continue;
       }
 
@@ -331,15 +403,23 @@ export async function runAgentLoop(
           question: question.question,
           options: question.options,
         });
+        // The question itself is stored by the caller as the assistant's last
+        // message. Calls after it in the same response never ran, so only the
+        // ones that already have a result are recorded.
+        await recordStep();
         return state;
       }
 
+      const content = JSON.stringify(
+        outcome.ok ? outcome.result : { error: outcome.error },
+      );
       state.messages.push({
         role: "tool",
         tool_call_id: call.toolUseId,
         name: call.name,
-        content: JSON.stringify(outcome.ok ? outcome.result : { error: outcome.error }),
+        content,
       });
+      recordResult(call, content);
 
       if (!terminal) {
         emit({
@@ -351,10 +431,37 @@ export async function runAgentLoop(
         });
       }
     }
+
+    await recordStep();
   }
 
   if (state.status === "running") {
     state.status = "max_steps";
   }
   return state;
+}
+
+function newToolCallId(): string {
+  return `call_${randomUUID().replace(/-/g, "").slice(0, 24)}`;
+}
+
+// Replaces the provider's tool call ids with our own. Stored calls and results
+// are paired by id and replayed on every later request, so the id has to be
+// unique within a conversation; providers do not promise that (some reuse
+// `call_0` per response), and their id formats differ. Ids are opaque to the
+// model, so only the pairing inside one request has to hold.
+export function withOwnToolCallIds(
+  step: StepFn,
+  createId: () => string = newToolCallId,
+): StepFn {
+  return async (args) => {
+    const result = await step(args);
+    return {
+      ...result,
+      toolUses: result.toolUses.map((call) => ({
+        ...call,
+        toolUseId: createId(),
+      })),
+    };
+  };
 }

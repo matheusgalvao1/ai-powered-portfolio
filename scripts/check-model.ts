@@ -90,7 +90,57 @@ async function main(): Promise<void> {
     toolResult.toolUses.length > 0 &&
     toolResult.toolUses.some((call) => call.name === PROBE_TOOL.name);
 
-  console.log("\n3. PDF capability");
+  // Stored tool exchanges are replayed on every later request with ids this
+  // app generates, not the provider's. The model must accept that history
+  // and answer from the stored result.
+  console.log("\n3. Replayed tool exchange");
+  const replayId = "call_0123456789abcdef01234567";
+  let replayOk = false;
+  try {
+    const replayResult = await step({
+      messages: [
+        {
+          role: "user",
+          content: 'Call the check_model_probe tool with value "ok".',
+        },
+        {
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            {
+              id: replayId,
+              type: "function",
+              function: {
+                name: PROBE_TOOL.name,
+                arguments: JSON.stringify({ value: "ok" }),
+              },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          tool_call_id: replayId,
+          name: PROBE_TOOL.name,
+          content: JSON.stringify({ secret: "PINEAPPLE-42" }),
+        },
+        { role: "assistant", content: "The probe returned a secret." },
+        {
+          role: "user",
+          content:
+            "What secret did the probe return? Reply with the secret only, without calling a tool.",
+        },
+      ],
+      onToken: () => {},
+      onThinking: () => {},
+    });
+    report("text", JSON.stringify(replayResult.text));
+    report("stop reason", replayResult.stopReason ?? "unknown");
+    replayOk = replayResult.text.includes("PINEAPPLE-42");
+  } catch (error) {
+    report("error", error instanceof Error ? error.message : String(error));
+  }
+
+  console.log("\n4. PDF capability");
   report(
     "status",
     modelConfig.supportsNativePdf
@@ -98,13 +148,15 @@ async function main(): Promise<void> {
       : "disabled",
   );
 
-  if (!textOk || !toolOk) {
+  if (!textOk || !toolOk || !replayOk) {
     console.error(
-      "\nModel check failed: plain text or tool calling did not behave as expected.",
+      "\nModel check failed: plain text, tool calling or a replayed tool exchange did not behave as expected.",
     );
     process.exitCode = 1;
   } else {
-    console.log("\nModel check passed: text and tool calling both work.");
+    console.log(
+      "\nModel check passed: text, tool calling and replayed tool exchanges all work.",
+    );
   }
 }
 

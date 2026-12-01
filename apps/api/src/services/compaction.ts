@@ -1,6 +1,6 @@
-import { estimateTokens, summaryTokens } from "../context/estimate.js";
+import { summaryTokens } from "../context/estimate.js";
 import { planFold } from "../context/foldPlan.js";
-import { groupTurns } from "../context/turns.js";
+import { estimateRowTokens, groupTurns } from "../context/turns.js";
 import type { BudgetLedger } from "../budget.js";
 import type { ModelContext, SessionStore } from "../sessionStore.js";
 import {
@@ -31,7 +31,7 @@ const MAX_PASSES = 3;
 function estimateContext(context: ModelContext): number {
   return (
     summaryTokens(context.summary) +
-    context.rows.reduce((total, row) => total + estimateTokens(row.content), 0)
+    context.rows.reduce((total, row) => total + estimateRowTokens(row), 0)
   );
 }
 

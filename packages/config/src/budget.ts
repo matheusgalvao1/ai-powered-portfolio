@@ -9,5 +9,5 @@ export const budgetConfig = {
     : 1_000_000,
   perIpDailyTokens: process.env.DAILY_PER_IP_TOKEN_BUDGET
     ? Number(process.env.DAILY_PER_IP_TOKEN_BUDGET)
-    : 200_000,
+    : 400_000,
 };

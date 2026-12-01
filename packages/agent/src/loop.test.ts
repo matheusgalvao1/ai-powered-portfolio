@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ChatStreamEvent } from "@portfolio/shared";
 import type { ToolRegistry } from "@portfolio/tools";
-import { createInitialState, runAgentLoop } from "./loop.js";
+import type { TurnRecord } from "@portfolio/shared";
+import { createInitialState, runAgentLoop, withOwnToolCallIds } from "./loop.js";
 import type { AgentLoopDeps, AgentMessage, StepResult } from "./types.js";
 
 function fakeRegistry(
@@ -508,5 +509,225 @@ describe("runAgentLoop", () => {
     // No second model call: the visitor's choice arrives as the next message.
     expect(calls).toHaveLength(1);
     expect(state.messages.some((message) => message.role === "tool")).toBe(false);
+  });
+
+  it("reports each step once its tool results exist, then the final answer", async () => {
+    const batches: TurnRecord[][] = [];
+    const { deps } = makeDeps(
+      [
+        { text: "Let me check.", toolUses: [toolCall("t1"), toolCall("t2")] },
+        { text: "", toolUses: [toolCall("t3")] },
+        { text: "Done.", toolUses: [] },
+      ],
+      { record: (records) => void batches.push(records) },
+    );
+
+    await runAgentLoop(createInitialState("Q?", []), deps, () => {});
+
+    const result = JSON.stringify({ data: 1 });
+    expect(batches).toEqual([
+      [
+        {
+          role: "assistant",
+          content: "Let me check.",
+          toolCalls: [
+            { id: "t1", name: "test_tool", arguments: "{}" },
+            { id: "t2", name: "test_tool", arguments: "{}" },
+          ],
+        },
+        { role: "tool", toolCallId: "t1", name: "test_tool", content: result },
+        { role: "tool", toolCallId: "t2", name: "test_tool", content: result },
+      ],
+      [
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "t3", name: "test_tool", arguments: "{}" }],
+        },
+        { role: "tool", toolCallId: "t3", name: "test_tool", content: result },
+      ],
+      [{ role: "assistant", content: "Done." }],
+    ]);
+  });
+
+  it("reports nothing for a step that never produced its results", async () => {
+    const batches: TurnRecord[][] = [];
+    const { deps } = makeDeps(
+      [{ text: "Checking.", toolUses: [toolCall("t1")] }],
+      {
+        record: (records) => void batches.push(records),
+        tools: fakeRegistry(async () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          throw error;
+        }),
+      },
+    );
+
+    await expect(
+      runAgentLoop(createInitialState("Q?", []), deps, () => {}),
+    ).rejects.toThrow("aborted");
+    expect(batches).toEqual([]);
+  });
+
+  it("reports the budget notice as the result of a call that did not run", async () => {
+    const batches: TurnRecord[][] = [];
+    const { deps } = makeDeps(
+      [
+        { text: "", toolUses: [toolCall("t1"), toolCall("t2")] },
+        { text: "Answer.", toolUses: [] },
+      ],
+      { record: (records) => void batches.push(records), maxToolCalls: 1 },
+    );
+
+    await runAgentLoop(createInitialState("Q?", []), deps, () => {});
+
+    expect(batches[0]?.[0]).toMatchObject({
+      toolCalls: [{ id: "t1" }, { id: "t2" }],
+    });
+    expect(batches[0]?.[2]).toMatchObject({
+      role: "tool",
+      toolCallId: "t2",
+      content: expect.stringContaining("budget"),
+    });
+  });
+
+  it("reports no blocked, empty or refused response", async () => {
+    const batches: TurnRecord[][] = [];
+    const { deps } = makeDeps(
+      [
+        { text: "", toolUses: [] },
+        { text: "Sorry.", toolUses: [], stopReason: "refusal" },
+      ],
+      { record: (records) => void batches.push(records) },
+    );
+
+    const state = await runAgentLoop(createInitialState("Q?", []), deps, () => {});
+
+    expect(state.status).toBe("failed");
+    expect(batches).toEqual([]);
+  });
+
+  it("reports only the calls that ran when a question ends the turn", async () => {
+    const batches: TurnRecord[][] = [];
+    const registry: ToolRegistry = {
+      ...fakeRegistry(async (name) =>
+        name === "ask_user"
+          ? { ok: true, result: { question: "Which?", options: ["A", "B"] } }
+          : { ok: true, result: { data: 1 } },
+      ),
+      terminalOf: (name) => (name === "ask_user" ? "question" : undefined),
+    };
+    const { deps } = makeDeps(
+      [
+        {
+          text: "One question.",
+          toolUses: [
+            toolCall("t1"),
+            toolCall("q1", "ask_user"),
+            toolCall("t2"),
+          ],
+        },
+      ],
+      { record: (records) => void batches.push(records), tools: registry },
+    );
+
+    const state = await runAgentLoop(createInitialState("Q?", []), deps, () => {});
+
+    expect(state.question).toEqual({ question: "Which?", options: ["A", "B"] });
+    expect(batches).toEqual([
+      [
+        {
+          role: "assistant",
+          content: "One question.",
+          toolCalls: [{ id: "t1", name: "test_tool", arguments: "{}" }],
+        },
+        {
+          role: "tool",
+          toolCallId: "t1",
+          name: "test_tool",
+          content: JSON.stringify({ data: 1 }),
+        },
+      ],
+    ]);
+  });
+
+  it("replays stored tool exchanges as native tool messages", async () => {
+    const { deps, calls } = makeDeps([{ text: "Answer.", toolUses: [] }]);
+
+    await runAgentLoop(
+      createInitialState("Follow-up?", [
+        { role: "user", content: "First question" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "c1", name: "read_content", arguments: '{"id":"x"}' }],
+        },
+        { role: "tool", toolCallId: "c1", name: "read_content", content: "{}" },
+        { role: "assistant", content: "First answer." },
+        { role: "assistant", content: "[marker]" },
+      ]),
+      deps,
+      () => {},
+    );
+
+    expect(calls[0]?.messages).toEqual([
+      { role: "user", content: "First question" },
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          {
+            id: "c1",
+            type: "function",
+            function: { name: "read_content", arguments: '{"id":"x"}' },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "c1", name: "read_content", content: "{}" },
+      { role: "assistant", content: "First answer.\n\n[marker]" },
+      { role: "user", content: "Follow-up?" },
+    ]);
+  });
+
+  it("merges earlier text into a row that carries tool calls, never after it", async () => {
+    const state = createInitialState("Q?", [
+      { role: "assistant", content: "Narration." },
+      {
+        role: "assistant",
+        content: "Looking.",
+        toolCalls: [{ id: "c1", name: "read_content", arguments: "{}" }],
+      },
+      { role: "tool", toolCallId: "c1", name: "read_content", content: "{}" },
+    ]);
+
+    expect(state.messages[0]).toMatchObject({
+      role: "assistant",
+      content: "Narration.\n\nLooking.",
+      tool_calls: [{ id: "c1" }],
+    });
+    expect(state.messages[1]).toMatchObject({ role: "tool", tool_call_id: "c1" });
+  });
+});
+
+describe("withOwnToolCallIds", () => {
+  it("replaces provider ids with unique ones and keeps everything else", async () => {
+    const step = withOwnToolCallIds(async () => ({
+      text: "t",
+      toolUses: [toolCall("call_0"), toolCall("call_0", "other", { a: 1 })],
+      stopReason: "tool_calls",
+    }));
+
+    const first = await step({ messages: [], onToken: () => {}, onThinking: () => {} });
+    const second = await step({ messages: [], onToken: () => {}, onThinking: () => {} });
+    const ids = [...first.toolUses, ...second.toolUses].map((call) => call.toolUseId);
+
+    expect(new Set(ids).size).toBe(4);
+    for (const id of ids) {
+      expect(id).toMatch(/^call_[0-9a-f]{24}$/);
+    }
+    expect(first.toolUses[1]).toMatchObject({ name: "other", input: { a: 1 } });
+    expect(first.text).toBe("t");
+    expect(first.stopReason).toBe("tool_calls");
   });
 });

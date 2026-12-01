@@ -210,4 +210,89 @@ describe.skipIf(!DATABASE_URL)("Postgres SessionStore integration", () => {
       await store.close();
     }
   }, 60_000);
+  const TOOL_STEP = [
+    {
+      role: "assistant" as const,
+      content: "Checking.",
+      toolCalls: [{ id: "call_a", name: "read_content", arguments: '{"id":"x"}' }],
+    },
+    {
+      role: "tool" as const,
+      toolCallId: "call_a",
+      name: "read_content",
+      content: '{"found":true}',
+    },
+  ];
+
+  it("stores a tool exchange and returns it in the model's order", async () => {
+    const store = createPostgresSessionStore({ connectionString: DATABASE_URL! });
+    try {
+      await store.appendMessage(SESSION_ID, "user", "q1");
+      await store.appendMessages(SESSION_ID, TOOL_STEP);
+      await store.appendMessage(SESSION_ID, "assistant", "a1");
+
+      expect((await store.loadModelContext(SESSION_ID)).rows).toEqual([
+        { seq: 1, role: "user", content: "q1" },
+        {
+          seq: 2,
+          role: "assistant",
+          content: "Checking.",
+          toolCalls: [{ id: "call_a", name: "read_content", arguments: '{"id":"x"}' }],
+        },
+        {
+          seq: 3,
+          role: "tool",
+          content: '{"found":true}',
+          toolCallId: "call_a",
+          toolName: "read_content",
+        },
+        { seq: 4, role: "assistant", content: "a1" },
+      ]);
+      expect((await store.loadCompactionContext(SESSION_ID)).rows).toHaveLength(4);
+
+      const overview = await store.dashboardOverview("all");
+      expect(overview.messagesInRange).toBe(3);
+      const transcript = await store.loadConversation(SESSION_ID);
+      expect(transcript?.messages[1]).toMatchObject({
+        role: "assistant",
+        toolNames: ["read_content"],
+      });
+      expect(transcript?.messages[2]).toMatchObject({
+        role: "tool",
+        toolName: "read_content",
+      });
+    } finally {
+      await store.close();
+    }
+  }, 30_000);
+
+  it("refuses a second result for the same tool call and writes nothing", async () => {
+    const store = createPostgresSessionStore({ connectionString: DATABASE_URL! });
+    try {
+      await store.appendMessage(SESSION_ID, "user", "q1");
+      await store.appendMessages(SESSION_ID, TOOL_STEP);
+
+      await expect(
+        store.appendMessages(SESSION_ID, [
+          { role: "user", content: "must not be stored" },
+          { role: "tool", toolCallId: "call_a", name: "read_content", content: "again" },
+        ]),
+      ).rejects.toThrow();
+
+      expect(
+        (await store.loadModelContext(SESSION_ID)).rows.map((row) => row.seq),
+      ).toEqual([1, 2, 3]);
+
+      // The rejected write must not have used up sequence numbers.
+      await store.appendMessage(SESSION_ID, "assistant", "a1");
+      expect(
+        (await store.loadModelContext(SESSION_ID)).rows.at(-1),
+      ).toMatchObject({ seq: 4, content: "a1" });
+
+      // The same call id in another conversation is a different call.
+      await store.appendMessages(OTHER_SESSION_ID, TOOL_STEP);
+    } finally {
+      await store.close();
+    }
+  }, 30_000);
 });

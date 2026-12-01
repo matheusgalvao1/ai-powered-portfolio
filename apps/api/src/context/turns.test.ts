@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { estimateTokens } from "./estimate.js";
-import { groupTurns, type ContextRow } from "./turns.js";
+import { estimateRowTokens, groupTurns, type ContextRow } from "./turns.js";
 
 function row(
   seq: number,
@@ -56,5 +56,38 @@ describe("groupTurns", () => {
     ]);
 
     expect(turns[0]?.tokens).toBe(estimateTokens("abcd") + estimateTokens("efgh"));
+  });
+
+  it("keeps a tool call and its result in the turn that made them", () => {
+    const turns = groupTurns([
+      row(1, "user", "question"),
+      {
+        seq: 2,
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "c1", name: "read_content", arguments: "{}" }],
+      },
+      { seq: 3, role: "tool", content: "result", toolCallId: "c1", toolName: "read_content" },
+      row(4, "assistant", "answer"),
+      row(5, "user", "next"),
+    ]);
+
+    expect(turns.map((turn) => [turn.startSeq, turn.endSeq])).toEqual([
+      [1, 4],
+      [5, 5],
+    ]);
+  });
+
+  it("counts the tool calls of an assistant row", () => {
+    const toolCalls = [
+      { id: "c1", name: "search_content", arguments: '{"query":"x"}' },
+    ];
+
+    expect(
+      estimateRowTokens({ seq: 1, role: "assistant", content: "", toolCalls }),
+    ).toBe(estimateTokens(JSON.stringify(toolCalls)));
+    expect(
+      estimateRowTokens({ seq: 1, role: "assistant", content: "" }),
+    ).toBe(estimateTokens(""));
   });
 });
