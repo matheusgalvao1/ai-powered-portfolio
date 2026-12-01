@@ -45,16 +45,25 @@ export function AssistantMessage({
   status,
   final,
   hasOrb,
+  reserveOrbSpace = true,
   isCompact,
 }: {
   text: string;
   status: UiMessage["status"];
   final: boolean;
   hasOrb: boolean;
+  // Reserves the orb's height under the text so the next block starts below
+  // it. A question card is the exception: the orb sits in the gutter beside
+  // the card, and the card should follow the words it belongs to.
+  reserveOrbSpace?: boolean;
   isCompact: boolean;
 }) {
   return (
-    <div className={`message assistant${hasOrb ? " last" : ""}`}>
+    <div
+      className={`message assistant${hasOrb ? " last" : ""}${
+        hasOrb && !reserveOrbSpace ? " compact" : ""
+      }`}
+    >
       {hasOrb ? (
         <ActivityIndicator
           state={assistantOrbState(status, final)}

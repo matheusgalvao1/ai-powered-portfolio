@@ -530,6 +530,30 @@ body {
     color 0.15s ease;
 }
 
+/* Choices arrive one by one after the question has typed out; the card staggers
+   mounting them, so this only has to make each arrival soft. */
+.question-option.entering {
+  animation: question-option-in 0.22s ease-out both;
+}
+
+@keyframes question-option-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message,
+  .question-option.entering {
+    animation: none;
+  }
+}
+
 /* The letter is an index into the list, not a keycap: there is no keyboard
    shortcut, so it stays a quiet marker that still aligns the labels. */
 .question-option-letter {
@@ -729,6 +753,13 @@ body {
 .message.assistant.last {
   position: relative;
   min-height: 64px;
+}
+
+/* A question card follows the words it belongs to. Reserving the orb's full
+   height on a short line would leave a large gap before the card; the orb is
+   in the gutter, so the card can start right after the text. */
+.message.assistant.last.compact {
+  min-height: 0;
 }
 
 .message-content {

@@ -36,17 +36,15 @@ import {
 } from "../lib/conversationStore.js";
 import {
   revealedCharacterCount,
-  TYPEWRITER_CHARACTER_DELAY_MS,
+  TEXT_REVEAL_MS_PER_CHARACTER,
 } from "../lib/typewriter.js";
 
 const UNAVAILABLE_MESSAGE =
   "The chatbot is temporarily unavailable. Please try again.";
 
 // Text is revealed from a buffer on animation frames, separate from the SSE
-// reader, so the network is never paced by the screen. Four milliseconds per
-// character keeps the previous typewriter feel without letting a hidden,
-// timer-throttled tab fall behind.
-const REVEAL_MS_PER_CHARACTER = 4;
+// reader, so the network is never paced by the screen. The pace lives in
+// lib/typewriter.ts, shared with the welcome greeting and question cards.
 
 // A frame delayed by a stall reveals at most this much extra, so a slow frame
 // cannot dump a large burst on screen.
@@ -103,12 +101,12 @@ export function useChat() {
       return;
     }
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame: number | null = null;
     const startedAt = performance.now();
 
-    const reveal = () => {
+    const reveal = (now: number) => {
       const revealed = revealedCharacterCount(
-        performance.now() - startedAt,
+        now - startedAt,
         WELCOME_MESSAGE.length,
       );
       const complete = revealed >= WELCOME_MESSAGE.length;
@@ -142,14 +140,14 @@ export function useChat() {
       });
 
       if (!complete) {
-        timer = setTimeout(reveal, TYPEWRITER_CHARACTER_DELAY_MS);
+        frame = requestAnimationFrame(reveal);
       }
     };
 
-    timer = setTimeout(reveal, TYPEWRITER_CHARACTER_DELAY_MS);
+    frame = requestAnimationFrame(reveal);
     return () => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
+      if (frame !== null) {
+        cancelAnimationFrame(frame);
       }
     };
   }, [welcomeVersion]);
@@ -315,7 +313,7 @@ export function useChat() {
 
         const elapsed = Math.min(now - lastFrameAt, MAX_FRAME_CATCH_UP_MS);
         lastFrameAt = now;
-        budget += elapsed / REVEAL_MS_PER_CHARACTER;
+        budget += elapsed / TEXT_REVEAL_MS_PER_CHARACTER;
 
         while (pending.length > 0) {
           const head = pending[0]!;

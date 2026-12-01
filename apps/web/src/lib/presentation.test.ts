@@ -302,6 +302,19 @@ describe("presentTurn questions", () => {
     ]);
   });
 
+  it("marks only a freshly arrived card for its entrance", () => {
+    const fresh = {
+      ...questionPart("t1", "q1", "Which project?", ["Portfolio"]),
+      animate: true,
+    };
+    const turn = turnFrom([userMessage("t1"), fresh]);
+
+    expect(presentTurn(turn, "timeline").blocks[0]).toMatchObject({
+      kind: "question",
+      animate: true,
+    });
+  });
+
   it("shows the question in status mode instead of earlier narration", () => {
     const turn = turnFrom([
       userMessage("t1"),

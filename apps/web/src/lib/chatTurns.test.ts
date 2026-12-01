@@ -353,6 +353,7 @@ describe("question cards", () => {
       turnId: "welcome",
       kind: "question",
       status: "done",
+      animate: true,
     });
     expect(message.question?.options).toHaveLength(4);
   });
@@ -379,6 +380,7 @@ describe("question cards", () => {
       text: "Which project?",
       status: "done",
       question: { options: ["Portfolio", "Tooling"] },
+      animate: true,
     });
   });
 

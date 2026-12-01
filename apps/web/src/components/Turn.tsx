@@ -8,6 +8,7 @@ export function Turn({
   isCompact,
   onAnswer,
   onOther,
+  onCardGrow,
   answerDisabled,
 }: {
   turn: PresentedTurn;
@@ -15,6 +16,7 @@ export function Turn({
   isCompact: boolean;
   onAnswer: (messageId: string, option: string) => void;
   onOther: () => void;
+  onCardGrow?: (() => void) | undefined;
   answerDisabled: boolean;
 }) {
   // Keep the orb with the assistant's first words in the turn, so narration
@@ -40,6 +42,10 @@ export function Turn({
       ) : null}
       {turn.blocks.map((block, index) => {
         const blockHasOrb = hasOrb && index === orbBlockIndex;
+        // A question card belongs to the words above it, so the orb's reserved
+        // height would push the card away when that line is short. Let the card
+        // start right after the text; the orb stays in the gutter beside it.
+        const reserveOrbSpace = turn.blocks[index + 1]?.kind !== "question";
 
         switch (block.kind) {
           case "text":
@@ -50,6 +56,7 @@ export function Turn({
                 status={block.streaming ? "streaming" : "done"}
                 final={block.final}
                 hasOrb={blockHasOrb}
+                reserveOrbSpace={reserveOrbSpace}
                 isCompact={isCompact}
               />
             );
@@ -73,11 +80,13 @@ export function Turn({
                 selected={block.selected}
                 answered={block.answered}
                 other={block.other}
+                animate={block.animate === true}
                 disabled={answerDisabled}
                 hasOrb={blockHasOrb}
                 isCompact={isCompact}
                 onSelect={(option) => onAnswer(block.id, option)}
                 onOther={onOther}
+                onGrow={onCardGrow}
               />
             );
           case "error":

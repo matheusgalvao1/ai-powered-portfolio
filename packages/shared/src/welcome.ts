@@ -5,9 +5,7 @@
 // model knows what was on screen when the first reply arrives.
 
 export const WELCOME_GREETING =
-  "Hi! I'm Matheus's portfolio assistant. Ask me about his experience, " +
-  "skills, projects, or how to get in touch — I'll answer from his " +
-  "knowledge base, not guesses.";
+  "Welcome to Matheus's portfolio! I'm his AI assistant. Ask me anything about him — I'll answer from his knowledge base.";
 
 export const WELCOME_QUESTION = "What would you like to explore first?";
 
