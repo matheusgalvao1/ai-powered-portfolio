@@ -3,6 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" />
+    <style>
+      /* Painted before the stylesheet arrives, so there is no white flash. */
+      html {
+        background-color: #0a0a0a;
+      }
+      html[data-theme="light"] {
+        background-color: #f7f7f8;
+      }
+    </style>
     <script>
       // Set the palette before first paint so a saved theme never flashes.
       (function () {
@@ -20,17 +30,15 @@
         }
         document.documentElement.dataset.theme = theme;
         document.documentElement.style.colorScheme = theme;
+        var themeColor = document.querySelector('meta[name="theme-color"]');
+        if (themeColor) {
+          themeColor.setAttribute(
+            "content",
+            getComputedStyle(document.documentElement).backgroundColor,
+          );
+        }
       })();
     </script>
-    <style>
-      /* Painted before the stylesheet arrives, so there is no white flash. */
-      html {
-        background-color: #0a0a0a;
-      }
-      html[data-theme="light"] {
-        background-color: #f7f7f8;
-      }
-    </style>
     <link rel="stylesheet" href="/src/styles.css" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="128x128" href="/favicon.png" />
