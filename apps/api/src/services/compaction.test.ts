@@ -491,4 +491,113 @@ describe("createCompactionService", () => {
     // One turn above the trigger is the most a request can carry.
     expect(largestRequest).toBeLessThan(config.historyTriggerTokens + 3_000);
   });
+
+  it("compacts a conversation the visitor drives only by picking options", async () => {
+    // After the opening message there is never another user row: every turn
+    // starts with the answer to the previous question and ends by asking the
+    // next one.
+    const config: CompactionConfig = {
+      compactionEnabled: true,
+      historyTriggerTokens: 16_000,
+      historyTargetTokens: 8_000,
+      historyMinVerbatimTurns: 2,
+      compactionMaxFoldTokens: 12_000,
+      summaryMaxChars: 6_000,
+    };
+    const store = createSessionStore({ dbPath: ":memory:" });
+    const folded: Array<{ from: number; to: number }> = [];
+    const summarizer = {
+      summarize: vi.fn(async ({ turns }: { turns: readonly Turn[] }) => {
+        folded.push({
+          from: turns[0]!.startSeq,
+          to: turns[turns.length - 1]!.endSeq,
+        });
+        return { text: `${VALID}\n${"s".repeat(1_500)}`, finishReason: "stop" };
+      }),
+    } as unknown as Summarizer;
+    const service = makeService({ store, summarizer, ledger: makeLedger(), config });
+    const ask = (turn: number) => ({
+      id: `ask_${turn}`,
+      name: "ask_user",
+      arguments: JSON.stringify({ question: "Which one?", options: ["One", "Two"] }),
+    });
+
+    await store.appendMessage(SESSION_ID, "user", "Hi");
+    await store.appendMessages(SESSION_ID, [
+      { role: "assistant", content: "Hello.", toolCalls: [ask(0)] },
+    ]);
+
+    let largestRequest = 0;
+    for (let turn = 1; turn <= 40; turn += 1) {
+      await store.appendMessages(SESSION_ID, [
+        { role: "tool", toolCallId: `ask_${turn - 1}`, name: "ask_user", content: "One" },
+      ]);
+      await store.appendMessages(SESSION_ID, [
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: `read_${turn}`, name: "read_content", arguments: "{}" }],
+        },
+        {
+          role: "tool",
+          toolCallId: `read_${turn}`,
+          name: "read_content",
+          content: "d".repeat(6_000),
+        },
+      ]);
+      await store.appendMessages(SESSION_ID, [
+        { role: "assistant", content: "a".repeat(800), toolCalls: [ask(turn)] },
+      ]);
+
+      await service.maybeCompact(SESSION_ID, "1.1.1.1");
+
+      // What the next request would send, once the visitor picks again.
+      const context = await store.loadModelContext(SESSION_ID);
+      const lastSeq = context.rows.at(-1)!.seq;
+      const window = buildWindow(
+        [
+          ...context.rows,
+          {
+            seq: lastSeq + 1,
+            role: "tool",
+            content: "Two",
+            toolCallId: `ask_${turn}`,
+            toolName: "ask_user",
+          },
+        ],
+        context.summary,
+        32_000,
+      );
+      largestRequest = Math.max(largestRequest, window.estimatedTokens);
+
+      expect(window.trimmedTurns).toBe(0);
+      expect(window.repairedRows).toBe(0);
+      // A window that starts after a fold begins with the visitor's answer,
+      // shown as a plain message because its question was summarized.
+      expect(window.messages[0]?.role).toBe("user");
+      window.messages.forEach((message, index) => {
+        if (message.role === "tool") {
+          const callsBefore = window.messages
+            .slice(0, index)
+            .findLast((entry) => entry.role === "assistant");
+          expect(
+            callsBefore?.role === "assistant" &&
+              callsBefore.toolCalls?.some((call) => call.id === message.toolCallId),
+          ).toBe(true);
+        }
+      });
+    }
+
+    expect(folded.length).toBeGreaterThan(3);
+    let expectedStart = 1;
+    for (const range of folded) {
+      expect(range.from).toBe(expectedStart);
+      expectedStart = range.to + 1;
+    }
+    expect((await store.loadModelContext(SESSION_ID)).summaryThroughSeq).toBe(
+      expectedStart - 1,
+    );
+    expect(largestRequest).toBeLessThan(config.historyTriggerTokens + 3_000);
+  });
 });
+

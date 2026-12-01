@@ -136,6 +136,26 @@ describe("migrateStoredMessages", () => {
     expect(migrateStoredMessages(messages)).toEqual(messages);
   });
 
+  it("preserves a card answered in the visitor's own words", () => {
+    const messages: UiMessage[] = [
+      {
+        id: "q1",
+        turnId: "t1",
+        role: "assistant",
+        kind: "question",
+        text: "Which project?",
+        status: "done",
+        question: {
+          options: ["Portfolio", "Tooling"],
+          answered: true,
+          other: true,
+        },
+      },
+    ];
+
+    expect(migrateStoredMessages(messages)).toEqual(messages);
+  });
+
   it("preserves a stored tool label", () => {
     const messages: UiMessage[] = [
       userMessage("t1", "Q"),

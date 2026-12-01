@@ -6,11 +6,13 @@ import {
   applyQuestion,
   applyThinking,
   applyTool,
+  applyVisitorReply,
   completeTurn,
   failTurn,
   groupTurns,
   interruptTurn,
   pendingAssistantMessage,
+  readVisitorReply,
   selectQuestionOption,
   trimIncompleteTurn,
   welcomeMessage,
@@ -402,6 +404,63 @@ describe("question cards", () => {
     expect(messages[1]?.question).toEqual({
       options: ["Portfolio", "Tooling"],
       answered: true,
+      other: true,
+    });
+  });
+
+  describe("reading a reply against the open card", () => {
+    const asked = applyQuestion([userMessage("t1")], "t1", questionEvent);
+
+    it("picks an option from its text or its letter and sends the option", () => {
+      for (const text of ["Tooling", "tooling", "B", "b."]) {
+        expect(readVisitorReply(asked, text, false)).toEqual({
+          outgoing: "Tooling",
+          picked: { messageId: "q1", option: "Tooling" },
+        });
+      }
+    });
+
+    it("sends anything else as typed, with nothing picked", () => {
+      expect(readVisitorReply(asked, "Show me his CV", false)).toEqual({
+        outgoing: "Show me his CV",
+        picked: null,
+      });
+      // C is the Other row on a two-option card.
+      expect(readVisitorReply(asked, "C", false).picked).toBeNull();
+    });
+
+    it("never picks an option for a reply with attachments", () => {
+      expect(readVisitorReply(asked, "Tooling", true)).toEqual({
+        outgoing: "Tooling",
+        picked: null,
+      });
+    });
+
+    it("picks nothing when no card is waiting", () => {
+      expect(readVisitorReply([userMessage("t1")], "B", false).picked).toBeNull();
+      expect(
+        readVisitorReply(answerPendingQuestions(asked), "B", false).picked,
+      ).toBeNull();
+    });
+
+    it("marks the picked option on its card", () => {
+      const reply = readVisitorReply(asked, "b", false);
+
+      expect(applyVisitorReply(asked, reply)[1]?.question).toEqual({
+        options: ["Portfolio", "Tooling"],
+        selected: "Tooling",
+        answered: true,
+      });
+    });
+
+    it("marks the Other row for a reply in the visitor's own words", () => {
+      const reply = readVisitorReply(asked, "Show me his CV", false);
+
+      expect(applyVisitorReply(asked, reply)[1]?.question).toEqual({
+        options: ["Portfolio", "Tooling"],
+        answered: true,
+        other: true,
+      });
     });
   });
 });

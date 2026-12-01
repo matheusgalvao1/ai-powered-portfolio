@@ -140,7 +140,51 @@ async function main(): Promise<void> {
     report("error", error instanceof Error ? error.message : String(error));
   }
 
-  console.log("\n4. PDF capability");
+  // A visitor who answers a question in their own words produces a tool
+  // result followed directly by a user message. The model must accept that
+  // order and answer the message.
+  console.log("\n4. User message right after a tool result");
+  let followUpOk = false;
+  try {
+    const followUpResult = await step({
+      messages: [
+        { role: "user", content: "Start the probe." },
+        {
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            {
+              id: replayId,
+              type: "function",
+              function: {
+                name: PROBE_TOOL.name,
+                arguments: JSON.stringify({ value: "ok" }),
+              },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          tool_call_id: replayId,
+          name: PROBE_TOOL.name,
+          content: "The visitor answered in their own words in their next message.",
+        },
+        {
+          role: "user",
+          content: "Reply with exactly: FOLLOW-UP OK. Do not call a tool.",
+        },
+      ],
+      onToken: () => {},
+      onThinking: () => {},
+    });
+    report("text", JSON.stringify(followUpResult.text));
+    report("stop reason", followUpResult.stopReason ?? "unknown");
+    followUpOk = followUpResult.text.toUpperCase().includes("FOLLOW-UP OK");
+  } catch (error) {
+    report("error", error instanceof Error ? error.message : String(error));
+  }
+
+  console.log("\n5. PDF capability");
   report(
     "status",
     modelConfig.supportsNativePdf
@@ -148,14 +192,14 @@ async function main(): Promise<void> {
       : "disabled",
   );
 
-  if (!textOk || !toolOk || !replayOk) {
+  if (!textOk || !toolOk || !replayOk || !followUpOk) {
     console.error(
-      "\nModel check failed: plain text, tool calling or a replayed tool exchange did not behave as expected.",
+      "\nModel check failed: plain text, tool calling, a replayed tool exchange or a user message after a tool result did not behave as expected.",
     );
     process.exitCode = 1;
   } else {
     console.log(
-      "\nModel check passed: text, tool calling and replayed tool exchanges all work.",
+      "\nModel check passed: text, tool calling, replayed tool exchanges and a user message after a tool result all work.",
     );
   }
 }

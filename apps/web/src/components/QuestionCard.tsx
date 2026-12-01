@@ -1,13 +1,15 @@
+import { optionLetter } from "@portfolio/shared";
 import { ActivityIndicator } from "./Message.js";
 
-// A question is a terminal assistant message: the visitor's next turn starts
-// when they pick an option or type a reply. Once answered, the card stays in
-// the transcript as a record of the choice instead of disappearing.
+// A question ends the assistant's turn: the visitor's next turn starts when
+// they pick an option or type a reply. Once answered, the card stays in the
+// transcript as the record of the choice instead of disappearing.
 export function QuestionCard({
   text,
   options,
   selected,
   answered,
+  other,
   disabled,
   hasOrb,
   isCompact,
@@ -18,6 +20,9 @@ export function QuestionCard({
   options: string[];
   selected?: string | undefined;
   answered: boolean;
+  // The visitor answered in their own words; their reply is the message
+  // right after the card.
+  other: boolean;
   disabled: boolean;
   hasOrb: boolean;
   isCompact: boolean;
@@ -26,12 +31,6 @@ export function QuestionCard({
   // so the card never opens its own input.
   onOther: () => void;
 }) {
-  // A free-form answer never matches one of the offered labels, so it is shown
-  // in the footer instead of a highlighted row.
-  const otherSelected =
-    selected !== undefined && !options.includes(selected);
-  const otherLetter = String.fromCharCode(65 + options.length);
-
   return (
     <div className={`message assistant question${hasOrb ? " last" : ""}`}>
       {hasOrb ? (
@@ -52,7 +51,7 @@ export function QuestionCard({
                 onClick={() => onSelect(option)}
               >
                 <span className="question-option-letter" aria-hidden="true">
-                  {String.fromCharCode(65 + index)}
+                  {optionLetter(index)}
                 </span>
                 <span className="question-option-label">{option}</span>
               </button>
@@ -60,21 +59,20 @@ export function QuestionCard({
           })}
           <button
             type="button"
-            className={`question-option${otherSelected ? " selected" : ""}`}
+            className={`question-option${other ? " selected" : ""}`}
             disabled={disabled || answered}
+            aria-pressed={other}
             onClick={onOther}
           >
             <span className="question-option-letter" aria-hidden="true">
-              {otherLetter}
+              {optionLetter(options.length)}
             </span>
             <span className="question-option-label">Other (type on the chat)</span>
           </button>
         </div>
-        {answered && !selected ? (
+        {/* Cards answered before the Other row could be marked. */}
+        {answered && !selected && !other ? (
           <p className="question-answered">Answered in your next message.</p>
-        ) : null}
-        {otherSelected ? (
-          <p className="question-answered">You answered: {selected}</p>
         ) : null}
       </div>
     </div>

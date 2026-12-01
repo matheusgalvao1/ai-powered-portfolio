@@ -1,4 +1,5 @@
-import type { ConversationMessage } from "@portfolio/shared";
+import { OTHER_ANSWER_RESULT, type ConversationMessage } from "@portfolio/shared";
+import { ASK_USER_TOOL_NAME } from "@portfolio/tools";
 
 export type RepairedHistory = {
   messages: ConversationMessage[];
@@ -13,13 +14,21 @@ export type RepairedHistory = {
 // replayed on every request, so one bad row would break a conversation for
 // good. This makes any stored shape safe to send:
 //
-//   - a tool row with no call before it is dropped
+//   - a tool row with no call before it is dropped, unless it is the answer
+//     to a question (see below)
 //   - a call with no result is removed from its assistant row
 //   - a second result for the same call is dropped
 //   - an assistant row left with no text and no calls is dropped
 //
 // Rows are written so that none of this happens; the repair is what keeps a
 // bug, a crash between writes, or a cut history from being permanent.
+//
+// One case is expected rather than a fault. A question and its answer belong
+// to different turns: the question ends one, the answer starts the next. When
+// the window or a summary cuts between them, the answer arrives here without
+// its call. It is the visitor speaking, so it becomes a plain user message;
+// the note that they answered in their own words is dropped, because their
+// message follows it. Neither counts as removed.
 export function repairHistory(
   messages: readonly ConversationMessage[],
 ): RepairedHistory {
@@ -33,7 +42,11 @@ export function repairHistory(
     if (message.role === "tool") {
       // Results are consumed together with their assistant row below, so one
       // seen here has no call before it.
-      removed += 1;
+      if (message.name !== ASK_USER_TOOL_NAME) {
+        removed += 1;
+      } else if (message.content !== OTHER_ANSWER_RESULT) {
+        repaired.push({ role: "user", content: message.content });
+      }
       index += 1;
       continue;
     }

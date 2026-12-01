@@ -53,10 +53,12 @@ export type AssistantTextPart = {
 };
 
 // A clarifying question produced by a terminal tool. Options are short labels
-// the visitor can pick from; the choice comes back as the next user message.
+// the visitor can pick from. The call is stored without a result; the
+// visitor's reply to the next request becomes the result of `toolCallId`.
 export type AgentQuestion = {
   question: string;
   options: string[];
+  toolCallId: string;
 };
 
 // Unified state: one object carries steps, status, the message array, and
@@ -72,8 +74,8 @@ export type AgentState = {
   assistantMessages: AssistantTextPart[];
   answer: string;
   // Set when a terminal "question" tool ended the turn. The answer text is
-  // the question itself; the chat service persists it so the model remembers
-  // asking before the visitor's next message.
+  // the question itself; the call that asked it is recorded like any other
+  // step, so the model remembers asking.
   question?: AgentQuestion | undefined;
   // Set when the model hit the output-token cap (stopReason "max_tokens"),
   // so callers can tell a naturally-finished answer from a cut-off one.
@@ -127,8 +129,10 @@ export type AgentLoopDeps = {
   // Called with what each model step added to the transcript, as soon as the
   // step is whole: an assistant row together with the results of every tool
   // call it made, or the final answer. A call is never reported without its
-  // result, so a turn stopped half-way cannot leave one dangling. Awaited, so
-  // rows reach the store in the order the model produced them.
+  // result, so a turn stopped half-way cannot leave one dangling. The one
+  // exception is a question: its call is reported open, and the visitor's
+  // reply closes it on the next request. Awaited, so rows reach the store in
+  // the order the model produced them.
   record?: ((records: TurnRecord[]) => Promise<void> | void) | undefined;
 };
 

@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createPostgresSessionStore } from "./postgresStore.js";
+import { DuplicateToolResultError } from "./sessionStore.js";
 import { migratePostgres } from "./postgresMigrations.js";
 import { Client } from "pg";
 
@@ -277,7 +278,7 @@ describe.skipIf(!DATABASE_URL)("Postgres SessionStore integration", () => {
           { role: "user", content: "must not be stored" },
           { role: "tool", toolCallId: "call_a", name: "read_content", content: "again" },
         ]),
-      ).rejects.toThrow();
+      ).rejects.toBeInstanceOf(DuplicateToolResultError);
 
       expect(
         (await store.loadModelContext(SESSION_ID)).rows.map((row) => row.seq),

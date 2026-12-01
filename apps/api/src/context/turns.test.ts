@@ -90,4 +90,53 @@ describe("groupTurns", () => {
       estimateRowTokens({ seq: 1, role: "assistant", content: "" }),
     ).toBe(estimateTokens(""));
   });
+
+  const question = (seq: number, id: string): ContextRow => ({
+    seq,
+    role: "assistant",
+    content: "",
+    toolCalls: [{ id, name: "ask_user", arguments: "{}" }],
+  });
+  const answer = (seq: number, id: string, content: string): ContextRow => ({
+    seq,
+    role: "tool",
+    content,
+    toolCallId: id,
+    toolName: "ask_user",
+  });
+
+  it("starts a turn where the visitor answers a question", () => {
+    const turns = groupTurns([
+      row(1, "user", "Hi"),
+      question(2, "q1"),
+      answer(3, "q1", "Projects"),
+      row(4, "assistant", "Here they are."),
+      question(5, "q2"),
+      answer(6, "q2", "Tooling"),
+      row(7, "assistant", "Tooling it is."),
+    ]);
+
+    expect(turns.map((turn) => [turn.startSeq, turn.endSeq])).toEqual([
+      [1, 2],
+      [3, 5],
+      [6, 7],
+    ]);
+  });
+
+  it("keeps a reply in the visitor's own words as one turn", () => {
+    const turns = groupTurns([
+      row(1, "user", "Hi"),
+      question(2, "q1"),
+      answer(3, "q1", "own words"),
+      row(4, "user", "Show me his CV"),
+      row(5, "assistant", "Sure."),
+      row(6, "user", "Thanks"),
+    ]);
+
+    expect(turns.map((turn) => [turn.startSeq, turn.endSeq])).toEqual([
+      [1, 2],
+      [3, 5],
+      [6, 6],
+    ]);
+  });
 });

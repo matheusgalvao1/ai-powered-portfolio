@@ -31,6 +31,8 @@ export type PresentedBlock =
       options: string[];
       selected?: string;
       answered: boolean;
+      // Answered in the visitor's own words rather than by picking an option.
+      other: boolean;
     }
   | { kind: "error"; id: string; text: string }
   | { kind: "interrupted"; id: string };
@@ -102,6 +104,7 @@ function questionBlock(message: UiMessage): PresentedBlock | null {
     options: message.question.options,
     ...(message.question.selected ? { selected: message.question.selected } : {}),
     answered: message.question.answered === true,
+    other: message.question.other === true,
   };
 }
 

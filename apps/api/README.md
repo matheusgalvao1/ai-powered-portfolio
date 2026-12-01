@@ -22,9 +22,9 @@ Each `/chat` request runs a hand-rolled agent loop (`@portfolio/agent`, 12-facto
 - **Bounded emptiness**: an empty tool-free response gets one retry with a system nudge; a second one fails the turn through the `max_steps` path.
 - **Truncation detection**: `stopReason` is captured per step. A `max_tokens` truncation completes with the partial text and logs a loud server-side warning; truncation isn't surfaced to the client yet by design.
 
-Tools (`@portfolio/tools`): `search_content` and `read_content` over the generated `knowledge/content.json` corpus, `ask_user` for a terminal clarifying question, and `notify_owner` for a confirmed note to the owner. `apps/api/src/tools.ts` is the single roster: the callable registry and the prompt sections are both built from it, and each tool carries its own guidance, prompt order, and activity label. Per-tool dependencies, limits and degradation rules are documented in [`../../packages/tools/README.md`](../../packages/tools/README.md); inputs are Zod-validated, unknown tools are rejected, execution errors become safe tool results (no stack traces), and `MAX_TOOL_CALLS` caps each request.
+Tools (`@portfolio/tools`): `search_content` and `read_content` over the generated `knowledge/content.json` corpus, `ask_user` for a clarifying question that ends the turn, and `notify_owner` for a confirmed note to the owner. `apps/api/src/tools.ts` is the single roster: the callable registry and the prompt sections are both built from it, and each tool carries its own guidance, prompt order, and activity label. Per-tool dependencies, limits and degradation rules are documented in [`../../packages/tools/README.md`](../../packages/tools/README.md); inputs are Zod-validated, unknown tools are rejected, execution errors become safe tool results (no stack traces), and `MAX_TOOL_CALLS` caps each request.
 
-`ask_user` is terminal: the client renders its options as buttons plus an Other row that focuses the composer, then sends the visitor's choice as the next user message.
+`ask_user` ends the turn: the client renders its options as buttons plus an Other row that focuses the composer. The call is stored without a result, and the visitor's reply to the next request closes it. `POST /chat` still takes only `{ message }`; the server reads that message against the open question. A reply that is an option's text or its letter (`B`, `b.`) becomes the result of the call and no user message is stored. Any other reply, and any reply with attachments, closes the call with a fixed note and is stored as an ordinary user message. The rules live in `resolveQuestionReply` (`@portfolio/shared`) and the web client applies the same ones, so a picked option shows on the card and has no chat bubble. If two requests answer the same question, the first one wins and the second is stored as a plain message.
 
 ## Endpoints
 
@@ -52,7 +52,7 @@ Responds as `text/event-stream` (SSE), one JSON object per `data:` frame:
 { type: "token"; value: string; messageId?: string }
 { type: "message_end"; messageId: string; final: boolean; truncated?: boolean }
 { type: "tool"; name: string; status: "started" | "completed"; label?: string; toolCallId?: string } // name and display label only — never arguments or results
-{ type: "question"; questionId: string; question: string; options: string[] } // terminal: the turn ends, the client offers the options as buttons
+{ type: "question"; questionId: string; question: string; options: string[] } // the turn ends; the client offers the options as buttons, and the next message answers it
 { type: "thinking"; status: "started" | "stopped" }               // only on models that emit reasoning deltas
 { type: "complete" }
 { type: "error"; code: string; message: string }

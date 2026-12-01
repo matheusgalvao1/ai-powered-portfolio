@@ -169,15 +169,18 @@ function withSummaryBlock(
   return [{ role: "user", content: parts }, ...messages.slice(1)];
 }
 
+// `message` is null when the visitor answered a question by picking an option:
+// the history then already ends with that answer as a tool result, and there
+// is no new user message to add.
 export function createInitialState(
-  message: string,
+  message: string | null,
   conversation: ConversationMessage[],
   attachments: UserAttachment[] = [],
   summary: string | null = null,
 ): AgentState {
   const messages = [
     ...conversationToMessages(conversation),
-    createUserMessage(message, attachments),
+    ...(message === null ? [] : [createUserMessage(message, attachments)]),
   ];
 
   return {
@@ -393,19 +396,29 @@ export async function runAgentLoop(
       const outcome = await deps.tools.execute(call.name, call.input);
 
       if (terminal === "question" && outcome.ok) {
-        const question = outcome.result as AgentQuestion;
+        const asked = outcome.result as Omit<AgentQuestion, "toolCallId">;
+        const question: AgentQuestion = {
+          question: asked.question,
+          options: asked.options,
+          toolCallId: call.toolUseId,
+        };
         state.status = "complete";
         state.answer = question.question;
         state.question = question;
         emit({
           type: "question",
-          questionId: randomUUID(),
+          questionId: call.toolUseId,
           question: question.question,
           options: question.options,
         });
-        // The question itself is stored by the caller as the assistant's last
-        // message. Calls after it in the same response never ran, so only the
-        // ones that already have a result are recorded.
+        // The question is recorded as an open call: it has no result until
+        // the visitor replies. Calls after it in the same response never ran,
+        // so they are left out; the ones before it keep their results.
+        recordedCalls.push({
+          id: call.toolUseId,
+          name: call.name,
+          arguments: JSON.stringify(call.input ?? {}),
+        });
         await recordStep();
         return state;
       }

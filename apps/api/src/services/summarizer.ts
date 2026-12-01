@@ -1,6 +1,8 @@
 import type { CompleteResult } from "@portfolio/agent";
 import type { StepUsage } from "@portfolio/agent";
 import { normalizeStopReason, stripSummaryTags } from "@portfolio/agent";
+import { OTHER_ANSWER_RESULT, type StoredToolCall } from "@portfolio/shared";
+import { ASK_USER_TOOL_NAME } from "@portfolio/tools";
 import type { Turn } from "../context/turns.js";
 
 // One message of the summarizer input may not carry more than this. A single
@@ -56,6 +58,35 @@ function clipInline(text: string, max: number): string {
   return flat.length <= max ? flat : `${flat.slice(0, max)}…`;
 }
 
+// A question is the assistant speaking and its answer is the visitor
+// speaking, so both are written as dialogue instead of as tool lines.
+function questionLine(call: StoredToolCall): string | null {
+  try {
+    const input = JSON.parse(call.arguments) as {
+      question?: unknown;
+      options?: unknown;
+    };
+    if (typeof input.question !== "string" || !Array.isArray(input.options)) {
+      return null;
+    }
+    const options = input.options.filter(
+      (option): option is string => typeof option === "string",
+    );
+    return `Assistant asked: ${clipInline(input.question, 400)} (options: ${options.join(" | ")})`;
+  } catch {
+    return null;
+  }
+}
+
+function toolCallLine(call: StoredToolCall): string {
+  const question =
+    call.name === ASK_USER_TOOL_NAME ? questionLine(call) : null;
+  return (
+    question ??
+    `[Tool call: ${call.name} ${clipInline(call.arguments, TOOL_ARGUMENTS_CLIP_CHARS)}]`
+  );
+}
+
 // Assistant parts of one turn are merged into one block; each stored message
 // is clipped. Users and assistants are labelled so the summary can always
 // attribute what was said. Tool calls and small results appear as bracketed
@@ -81,14 +112,18 @@ export function formatTurns(turns: readonly Turn[]): string {
         if (row.toolCalls && row.toolCalls.length > 0) {
           flushAssistant();
           for (const call of row.toolCalls) {
-            lines.push(
-              `[Tool call: ${call.name} ${clipInline(call.arguments, TOOL_ARGUMENTS_CLIP_CHARS)}]`,
-            );
+            lines.push(toolCallLine(call));
           }
         }
       } else if (row.role === "tool") {
         flushAssistant();
-        if (row.content.length <= TOOL_RESULT_INLINE_CHARS) {
+        if (row.toolName === ASK_USER_TOOL_NAME) {
+          // The note that the visitor answered in their own words adds
+          // nothing: their message is the next line.
+          if (row.content !== OTHER_ANSWER_RESULT) {
+            lines.push(`User chose: ${clip(row.content)}`);
+          }
+        } else if (row.content.length <= TOOL_RESULT_INLINE_CHARS) {
           lines.push(
             `[Tool result: ${row.toolName ?? "tool"} ${clipInline(row.content, TOOL_RESULT_INLINE_CHARS)}]`,
           );

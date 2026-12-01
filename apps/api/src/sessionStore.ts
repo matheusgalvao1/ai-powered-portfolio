@@ -6,6 +6,7 @@ import {
   type ConversationMessage,
   type StoredToolCall,
 } from "@portfolio/shared";
+import { ASK_USER_TOOL_NAME } from "@portfolio/tools";
 
 // Server-side session store backed by SQLite (node:sqlite, no dependency).
 // This is the source of truth for what the model sees and for recruiter
@@ -33,7 +34,9 @@ export type SessionStore = {
   ): Promise<void>;
   // Several rows in one atomic write, in order. Used for a model step: the
   // assistant row and the results of its tool calls land together or not at
-  // all, so the transcript never holds a call without its result.
+  // all, so the transcript never holds a call without its result. Rejects with
+  // DuplicateToolResultError, writing nothing, when a tool row answers a call
+  // that already has a result.
   appendMessages(
     sessionId: string,
     messages: readonly ConversationMessage[],
@@ -72,6 +75,16 @@ export type SessionStore = {
   usageTokensSince(clientKey: string | null, sinceIso: string): Promise<number>;
   close(): Promise<void>;
 };
+
+// Thrown by appendMessages when a row would be a second result for a tool
+// call that already has one. Nothing from that write is stored. It is how two
+// requests answering the same question are told apart: the first wins.
+export class DuplicateToolResultError extends Error {
+  constructor() {
+    super("That tool call already has a result");
+    this.name = "DuplicateToolResultError";
+  }
+}
 
 export type ModelContextRow = {
   seq: number;
@@ -218,10 +231,35 @@ export type StoredConversation = {
     createdAt: string;
     // Assistant rows: names of the tools called in that response.
     toolNames?: string[];
+    // Assistant rows that asked a clarifying question: its text lives in the
+    // call, not in `content`.
+    question?: { question: string; options: string[] };
     // Tool rows: the tool that produced this result.
     toolName?: string;
   }>;
 };
+
+function parseQuestion(
+  call: StoredToolCall,
+): { question: string; options: string[] } | null {
+  try {
+    const input = JSON.parse(call.arguments) as {
+      question?: unknown;
+      options?: unknown;
+    };
+    if (typeof input.question !== "string" || !Array.isArray(input.options)) {
+      return null;
+    }
+    return {
+      question: input.question,
+      options: input.options.filter(
+        (option): option is string => typeof option === "string",
+      ),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function toStoredConversationMessage(row: {
   seq: number | string;
@@ -240,11 +278,17 @@ export function toStoredConversationMessage(row: {
     return { ...base, role: "tool", toolName: row.tool_name ?? "" };
   }
   if (row.role === "assistant") {
-    const toolNames = parseToolCalls(row.tool_calls).map((call) => call.name);
+    const toolCalls = parseToolCalls(row.tool_calls);
+    const toolNames = toolCalls.map((call) => call.name);
+    const question = toolCalls
+      .filter((call) => call.name === ASK_USER_TOOL_NAME)
+      .map(parseQuestion)
+      .find((parsed) => parsed !== null);
     return {
       ...base,
       role: "assistant",
       ...(toolNames.length > 0 ? { toolNames } : {}),
+      ...(question ? { question } : {}),
     };
   }
   return { ...base, role: row.role === "summary" ? "summary" : "user" };
@@ -518,6 +562,13 @@ export function createSessionStore({
       db.exec("COMMIT");
     } catch (error) {
       db.exec("ROLLBACK");
+      if (
+        error instanceof Error &&
+        /UNIQUE constraint failed/i.test(error.message) &&
+        /tool_call_id/.test(error.message)
+      ) {
+        throw new DuplicateToolResultError();
+      }
       throw error;
     }
   }

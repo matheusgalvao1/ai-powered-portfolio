@@ -297,6 +297,7 @@ describe("presentTurn questions", () => {
         text: "Which project?",
         options: ["Portfolio", "Tooling"],
         answered: false,
+        other: false,
       },
     ]);
   });

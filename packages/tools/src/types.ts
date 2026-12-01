@@ -11,8 +11,9 @@ export type ToolSpec = {
 };
 
 // A terminal tool ends the turn on success instead of returning its result to
-// the model. "question" means the result is a clarifying question the client
-// renders as options; the visitor's choice arrives as their next message.
+// the model. "question" means the call is a clarifying question the client
+// renders as options; the visitor's reply to the next request becomes the
+// result of that call.
 export type TerminalToolKind = "question";
 
 // Everything a tool contributes besides its implementation. A tool authors

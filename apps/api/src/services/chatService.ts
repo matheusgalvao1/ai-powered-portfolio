@@ -7,9 +7,18 @@ import type {
 import { ChatErrorCode } from "@portfolio/shared";
 import { contextConfig } from "@portfolio/config";
 import type { PortfolioAgent } from "../agent.js";
-import type { SessionStore } from "../sessionStore.js";
+import {
+  DuplicateToolResultError,
+  type ModelContext,
+  type SessionStore,
+} from "../sessionStore.js";
 import type { BudgetLedger } from "../budget.js";
 import type { UserAttachment } from "@portfolio/agent";
+import {
+  findOpenQuestion,
+  readVisitorInput,
+  type VisitorInput,
+} from "../context/question.js";
 import { buildWindow } from "../context/window.js";
 import { PdfAttachmentError, validatePdfAttachments } from "./pdfAttachments.js";
 
@@ -52,7 +61,9 @@ export function createChatService({
     // every turn is appended to it. The client only ever sends a sessionId.
     async streamChat({ message, clientKey, sessionId, attachments, signal }, emit) {
       const requestId = randomUUID();
-      let userMessageStored = false;
+      // True once this request's input (the visitor's message, or their
+      // answer to a question) is in the transcript.
+      let inputStored = false;
 
       try {
         if (!(await ledger.hasHeadroom(clientKey))) {
@@ -87,9 +98,57 @@ export function createChatService({
         }
 
         emit({ type: "start", requestId, sessionId });
-        const context = await store.loadModelContext(sessionId);
+        const attachmentNote =
+          attachments && attachments.length > 0
+            ? `\n\n[Attached files: ${attachments
+                .map((attachment) => `${attachment.name} (${attachment.mimeType})`)
+                .join(", ")}]`
+            : "";
+
+        // Store the input before generating, so even an aborted or failed
+        // turn leaves the transcript (and the model's next view) consistent.
+        // The history decides what the input is: with a question waiting, the
+        // reply is its answer. If another request answered that question in
+        // the meantime the write is refused; read the history again, where
+        // the question is now closed, and store a plain message.
+        let context: ModelContext;
+        let input: VisitorInput;
+        for (let attempt = 0; ; attempt += 1) {
+          context = await store.loadModelContext(sessionId);
+          input = readVisitorInput({
+            open: findOpenQuestion(context.rows),
+            message,
+            storedMessage: message + attachmentNote,
+            hasAttachments: (attachments?.length ?? 0) > 0,
+          });
+          try {
+            await store.appendMessages(sessionId, input.rows);
+            break;
+          } catch (error) {
+            if (error instanceof DuplicateToolResultError && attempt === 0) {
+              continue;
+            }
+            throw error;
+          }
+        }
+        inputStored = true;
+
+        // The answer to a question is part of the history the model reads;
+        // the visitor's message, if any, is added by the agent with its
+        // attachments.
         const window = buildWindow(
-          context.rows,
+          input.answer
+            ? [
+                ...context.rows,
+                {
+                  seq: (context.rows.at(-1)?.seq ?? 0) + 1,
+                  role: "tool" as const,
+                  content: input.answer.content,
+                  toolCallId: input.answer.toolCallId,
+                  toolName: input.answer.name,
+                },
+              ]
+            : context.rows,
           context.summary,
           contextConfig.historyHardCapTokens,
         );
@@ -109,17 +168,6 @@ export function createChatService({
           );
         }
 
-        // Save the question before generating so even an abort/error turn
-        // leaves the transcript (and the model's next-turn view) consistent.
-        const attachmentNote =
-          attachments && attachments.length > 0
-            ? `\n\n[Attached files: ${attachments
-                .map((attachment) => `${attachment.name} (${attachment.mimeType})`)
-                .join(", ")}]`
-            : "";
-        await store.appendMessage(sessionId, "user", message + attachmentNote);
-        userMessageStored = true;
-
         // Each model step is stored as soon as it is whole: the assistant row
         // together with its tool results, then the final answer. A turn that
         // is stopped or fails later keeps what already happened, including a
@@ -131,7 +179,7 @@ export function createChatService({
         };
 
         const result = await agent.run(
-          message,
+          input.message,
           {
             summary: context.summary,
             messages: window.messages,
@@ -146,7 +194,7 @@ export function createChatService({
 
         // Metadata only: this is what the history budgets get tuned from.
         console.log(
-          `[chat] context requestId=${requestId} ` +
+          `[chat] context requestId=${requestId} input=${input.kind} ` +
             `historyTokens=${window.estimatedTokens} summaryTokens=${window.summaryTokens} ` +
             `rows=${window.messages.length} trimmedTurns=${window.trimmedTurns} ` +
             `steps=${result.steps} inputTokens=${result.usage?.inputTokens ?? 0} ` +
@@ -182,24 +230,18 @@ export function createChatService({
           // Defensive: an agent that reported an answer without recording it.
           await store.appendMessage(sessionId, "assistant", result.answer);
         }
-        // A clarifying question is the assistant's last message of the turn.
-        // Persisting it keeps the next turn's history honest: the visitor's
-        // choice arrives as a user message right after the question.
-        if (result.question) {
-          await store.appendMessage(sessionId, "assistant", result.question.question);
-        }
         emit({ type: "complete" });
         return { turnStored: true };
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") {
           // The client cancelled the turn (stop button or navigation). Keep
-          // the transcript marker only if the question was already stored;
+          // the transcript marker only if the input was already stored;
           // cancellation during PDF preflight leaves no partial turn behind.
           console.warn(`[chat] request ${requestId} aborted; generation cancelled`);
-          if (userMessageStored) {
+          if (inputStored) {
             await store.appendMessage(sessionId, "assistant", INTERRUPTED_MARKER);
           }
-          return { turnStored: userMessageStored };
+          return { turnStored: inputStored };
         }
         console.error(error);
         emit({
@@ -207,7 +249,7 @@ export function createChatService({
           code: ChatErrorCode.MODEL_ERROR,
           message: "Something went wrong. Please try again.",
         });
-        return { turnStored: userMessageStored };
+        return { turnStored: inputStored };
       }
     },
   };

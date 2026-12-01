@@ -72,6 +72,7 @@ export function Turn({
                 options={block.options}
                 selected={block.selected}
                 answered={block.answered}
+                other={block.other}
                 disabled={answerDisabled}
                 hasOrb={blockHasOrb}
                 isCompact={isCompact}

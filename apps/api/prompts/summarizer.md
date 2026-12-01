@@ -16,6 +16,8 @@ Rules:
 - Bracketed lines such as "[The user stopped this response before it was
   finished.]" are system markers. At most, note that a reply was interrupted
   or failed.
+- "Assistant asked:" is a question the assistant put to the user with a set
+  of options, and "User chose:" is the option the user picked. Keep both.
 - Lines that start with "[Tool call:" or "[Tool result:" record what the
   assistant looked up or did. Use them only to say what was looked up or
   whether an action succeeded; what was found is in the assistant's answer.
