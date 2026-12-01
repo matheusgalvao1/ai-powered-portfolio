@@ -33,6 +33,8 @@ type StoredConversation = {
     toolName?: string;
     // Assistant rows that asked a clarifying question.
     question?: { question: string; options: string[] };
+    // Rows the app wrote on the visitor's behalf: the opening of a new chat.
+    origin?: "welcome";
   }>;
 };
 
@@ -338,6 +340,8 @@ export function AdminDashboard() {
                                 : message.role === "assistant"
                                   ? "Assistant"
                                   : "Summary"}
+                            {/* Nobody typed the opening; it is what a new chat shows. */}
+                            {message.origin === "welcome" ? " · automatic opening" : ""}
                           </span>
                           <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
                         </div>

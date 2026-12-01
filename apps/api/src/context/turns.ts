@@ -1,4 +1,4 @@
-import type { StoredToolCall } from "@portfolio/shared";
+import type { ConversationMessage, StoredToolCall } from "@portfolio/shared";
 import { ASK_USER_TOOL_NAME } from "@portfolio/tools";
 import { estimateTokens } from "./estimate.js";
 
@@ -12,6 +12,37 @@ export type ContextRow = {
   toolCallId?: string;
   toolName?: string;
 };
+
+// Rows about to be written, in the shape the window is built from. They take
+// the sequence numbers that follow `afterSeq`.
+export function asContextRows(
+  messages: readonly ConversationMessage[],
+  afterSeq: number,
+): ContextRow[] {
+  return messages.map((message, index) => {
+    const seq = afterSeq + index + 1;
+    if (message.role === "tool") {
+      return {
+        seq,
+        role: "tool",
+        content: message.content,
+        toolCallId: message.toolCallId,
+        toolName: message.name,
+      };
+    }
+    if (message.role === "assistant") {
+      return {
+        seq,
+        role: "assistant",
+        content: message.content,
+        ...(message.toolCalls && message.toolCalls.length > 0
+          ? { toolCalls: message.toolCalls }
+          : {}),
+      };
+    }
+    return { seq, role: "user", content: message.content };
+  });
+}
 
 // What a row costs in the model's context: its text plus, for an assistant
 // row, the tool calls it carries.

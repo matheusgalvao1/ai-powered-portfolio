@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import {
+  OTHER_ANSWER_RESULT,
   UUID_PATTERN,
   type ConversationMessage,
   type StoredToolCall,
@@ -39,7 +40,7 @@ export type SessionStore = {
   // that already has a result.
   appendMessages(
     sessionId: string,
-    messages: readonly ConversationMessage[],
+    messages: readonly NewMessage[],
   ): Promise<void>;
   // Summary, cursor and the rows after the cursor, read together. The token
   // budget and turn grouping live in src/context, so both adapters return the
@@ -75,6 +76,44 @@ export type SessionStore = {
   usageTokensSince(clientKey: string | null, sinceIso: string): Promise<number>;
   close(): Promise<void>;
 };
+
+// Who wrote a row. 'welcome' marks the opening the app writes into a new
+// conversation on the visitor's behalf (their "Hi", then the greeting and its
+// starter question). Those rows are part of what the model reads, but nobody
+// typed them, so titles and message counts leave them out.
+export type MessageOrigin = "welcome";
+
+export type NewMessage = ConversationMessage & {
+  origin?: MessageOrigin | undefined;
+};
+
+// SQL shared by both adapters, so they agree on what counts. The fixed note
+// is a constant of this app, never visitor text.
+const OTHER_NOTE_SQL = `'${OTHER_ANSWER_RESULT.replace(/'/g, "''")}'`;
+
+// A row the visitor authored: a message they typed, or the option they picked
+// to answer a question. The note that they answered in their own words is not
+// one; their message follows it.
+export function visitorAuthoredSql(alias = ""): string {
+  const column = alias ? `${alias}.` : "";
+  return (
+    `((${column}role = 'user' AND ${column}origin IS NULL) OR ` +
+    `(${column}role = 'tool' AND ${column}tool_name = 'ask_user' ` +
+    `AND ${column}content <> ${OTHER_NOTE_SQL}))`
+  );
+}
+
+// A row a person would call a message: what the visitor authored, plus
+// assistant text. Tool lookups, empty assistant rows and the seeded opening
+// are left out.
+export function countedMessageSql(alias = ""): string {
+  const column = alias ? `${alias}.` : "";
+  return (
+    `(${visitorAuthoredSql(alias)} OR ` +
+    `(${column}role = 'assistant' AND ${column}content <> '' ` +
+    `AND ${column}origin IS NULL))`
+  );
+}
 
 // Thrown by appendMessages when a row would be a second result for a tool
 // call that already has one. Nothing from that write is stored. It is how two
@@ -154,13 +193,15 @@ export function toModelContextRow(row: StoredRow): ModelContextRow {
 }
 
 // The column values for one new row, in the order both adapters insert them.
-export function toStoredColumns(message: ConversationMessage): {
+export function toStoredColumns(message: NewMessage): {
   role: "user" | "assistant" | "tool";
   content: string;
   toolCalls: string | null;
   toolCallId: string | null;
   toolName: string | null;
+  origin: MessageOrigin | null;
 } {
+  const origin = message.origin ?? null;
   if (message.role === "tool") {
     return {
       role: "tool",
@@ -168,11 +209,13 @@ export function toStoredColumns(message: ConversationMessage): {
       toolCalls: null,
       toolCallId: message.toolCallId,
       toolName: message.name,
+      origin,
     };
   }
   return {
     role: message.role,
     content: message.content,
+    origin,
     toolCalls:
       message.role === "assistant" &&
       message.toolCalls &&
@@ -234,6 +277,8 @@ export type StoredConversation = {
     // Assistant rows that asked a clarifying question: its text lives in the
     // call, not in `content`.
     question?: { question: string; options: string[] };
+    // Set on rows the app wrote on the visitor's behalf.
+    origin?: MessageOrigin;
     // Tool rows: the tool that produced this result.
     toolName?: string;
   }>;
@@ -268,11 +313,13 @@ export function toStoredConversationMessage(row: {
   created_at: string;
   tool_calls?: string | null;
   tool_name?: string | null;
+  origin?: string | null;
 }): StoredConversation["messages"][number] {
   const base = {
     seq: Number(row.seq),
     content: row.content,
     createdAt: row.created_at,
+    ...(row.origin === "welcome" ? { origin: "welcome" as const } : {}),
   };
   if (row.role === "tool") {
     return { ...base, role: "tool", toolName: row.tool_name ?? "" };
@@ -335,6 +382,7 @@ export function createSessionStore({
       tool_calls   TEXT,
       tool_call_id TEXT,
       tool_name    TEXT,
+      origin       TEXT,
       PRIMARY KEY (session_id, seq)
     );
 
@@ -382,6 +430,7 @@ export function createSessionStore({
         tool_calls   TEXT,
         tool_call_id TEXT,
         tool_name    TEXT,
+        origin       TEXT,
         PRIMARY KEY (session_id, seq)
       );
       INSERT INTO messages_rebuilt (session_id, seq, role, content, created_at)
@@ -390,6 +439,9 @@ export function createSessionStore({
       ALTER TABLE messages_rebuilt RENAME TO messages;
       COMMIT;
     `);
+  } else if (!messageColumns.some((column) => column.name === "origin")) {
+    // A table that already has the tool columns only needs the newer one.
+    db.exec("ALTER TABLE messages ADD COLUMN origin TEXT");
   }
 
   db.exec(`
@@ -433,8 +485,8 @@ export function createSessionStore({
   );
   const appendMessageStmt = db.prepare(
     "INSERT INTO messages " +
-      "(session_id, seq, role, content, created_at, tool_calls, tool_call_id, tool_name) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "(session_id, seq, role, content, created_at, tool_calls, tool_call_id, tool_name, origin) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   const contextStmt = db.prepare(
     "SELECT s.summary AS summary, s.summary_through_seq AS summary_through_seq, " +
@@ -494,16 +546,16 @@ export function createSessionStore({
     "SELECT COUNT(*) AS count FROM sessions WHERE updated_at >= ?",
   );
   const countMessagesStmt = db.prepare(
-    "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant') AND content <> ''",
+    `SELECT COUNT(*) AS count FROM messages WHERE ${countedMessageSql()}`,
   );
   const countMessagesSinceStmt = db.prepare(
-    "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant') AND content <> '' AND created_at >= ?",
+    `SELECT COUNT(*) AS count FROM messages WHERE ${countedMessageSql()} AND created_at >= ?`,
   );
   const conversationSummariesAllStmt = db.prepare(`
     SELECT s.id, s.created_at, s.updated_at,
-      COUNT(CASE WHEN m.role IN ('user', 'assistant') AND m.content <> '' THEN 1 END) AS message_count,
-      (SELECT content FROM messages WHERE session_id = s.id AND role = 'user' ORDER BY seq ASC LIMIT 1) AS title,
-      (SELECT content FROM messages WHERE session_id = s.id AND role IN ('user', 'assistant') AND content <> '' ORDER BY seq DESC LIMIT 1) AS latest_message
+      COUNT(CASE WHEN ${countedMessageSql("m")} THEN 1 END) AS message_count,
+      (SELECT content FROM messages WHERE session_id = s.id AND ${visitorAuthoredSql()} ORDER BY seq ASC LIMIT 1) AS title,
+      (SELECT content FROM messages WHERE session_id = s.id AND ${countedMessageSql()} ORDER BY seq DESC LIMIT 1) AS latest_message
     FROM sessions s
     LEFT JOIN messages m ON m.session_id = s.id
     GROUP BY s.id
@@ -512,9 +564,9 @@ export function createSessionStore({
   `);
   const conversationSummariesSinceStmt = db.prepare(`
     SELECT s.id, s.created_at, s.updated_at,
-      COUNT(CASE WHEN m.role IN ('user', 'assistant') AND m.content <> '' THEN 1 END) AS message_count,
-      (SELECT content FROM messages WHERE session_id = s.id AND role = 'user' ORDER BY seq ASC LIMIT 1) AS title,
-      (SELECT content FROM messages WHERE session_id = s.id AND role IN ('user', 'assistant') AND content <> '' ORDER BY seq DESC LIMIT 1) AS latest_message
+      COUNT(CASE WHEN ${countedMessageSql("m")} THEN 1 END) AS message_count,
+      (SELECT content FROM messages WHERE session_id = s.id AND ${visitorAuthoredSql()} ORDER BY seq ASC LIMIT 1) AS title,
+      (SELECT content FROM messages WHERE session_id = s.id AND ${countedMessageSql()} ORDER BY seq DESC LIMIT 1) AS latest_message
     FROM sessions s
     LEFT JOIN messages m ON m.session_id = s.id
     WHERE s.updated_at >= ?
@@ -523,7 +575,7 @@ export function createSessionStore({
     LIMIT ?
   `);
   const conversationMessagesStmt = db.prepare(
-    "SELECT seq, role, content, created_at, tool_calls, tool_name FROM messages WHERE session_id = ? ORDER BY seq ASC",
+    "SELECT seq, role, content, created_at, tool_calls, tool_name, origin FROM messages WHERE session_id = ? ORDER BY seq ASC",
   );
 
   function nextSeq(stmt: StatementSync, sessionId: string): number {
@@ -533,7 +585,7 @@ export function createSessionStore({
   // node:sqlite is synchronous, so nothing else runs between BEGIN and COMMIT.
   function insertMessages(
     sessionId: string,
-    messages: readonly ConversationMessage[],
+    messages: readonly NewMessage[],
   ): void {
     assertSessionId(sessionId);
     if (messages.length === 0) {
@@ -556,6 +608,7 @@ export function createSessionStore({
           columns.toolCalls,
           columns.toolCallId,
           columns.toolName,
+          columns.origin,
         );
         seq += 1;
       }
@@ -733,6 +786,7 @@ export function createSessionStore({
         created_at: string;
         tool_calls: string | null;
         tool_name: string | null;
+        origin: string | null;
       }>;
       if (rows.length === 0) {
         return null;

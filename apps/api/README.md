@@ -26,6 +26,8 @@ Tools (`@portfolio/tools`): `search_content` and `read_content` over the generat
 
 `ask_user` ends the turn: the client renders its options as buttons plus an Other row that focuses the composer. The call is stored without a result, and the visitor's reply to the next request closes it. `POST /chat` still takes only `{ message }`; the server reads that message against the open question. A reply that is an option's text or its letter (`B`, `b.`) becomes the result of the call and no user message is stored. Any other reply, and any reply with attachments, closes the call with a fixed note and is stored as an ordinary user message. The rules live in `resolveQuestionReply` (`@portfolio/shared`) and the web client applies the same ones, so a picked option shows on the card and has no chat bubble. If two requests answer the same question, the first one wins and the second is stored as a plain message.
 
+A new conversation starts with the greeting and starter options the client shows without a model call. The first request writes that opening into the history (a "Hi" from the visitor, then the greeting with the starter question as an `ask_user` call), so the first reply is read as the answer to it. Those two rows carry `origin = 'welcome'`: the model reads them, while titles and message counts in the admin dashboard leave them out. The text lives in `@portfolio/shared` and is used by both sides.
+
 ## Endpoints
 
 ### `GET /health`

@@ -1,10 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import type { ChatStreamEvent, TurnRecord } from "@portfolio/shared";
-import { MAX_PDF_PAGES, OTHER_ANSWER_RESULT } from "@portfolio/shared";
+import {
+  MAX_PDF_PAGES,
+  OTHER_ANSWER_RESULT,
+  WELCOME_GREETING,
+  WELCOME_OPTIONS,
+  WELCOME_QUESTION,
+  WELCOME_TOOL_CALL_ID,
+  WELCOME_VISITOR_MESSAGE,
+} from "@portfolio/shared";
 import { createSessionStore } from "../sessionStore.js";
 import { createMemoryBudgetLedger, createSqlBudgetLedger } from "../budget.js";
 import { createChatService } from "./chatService.js";
+import { welcomeOpening } from "../context/welcome.js";
 import type { PortfolioAgent } from "../agent.js";
 import type { AgentState } from "@portfolio/agent";
 
@@ -38,10 +47,13 @@ type RecordingContext = {
 };
 
 // `recorded` is what the agent loop would report step by step while it runs.
+// Conversations start empty here unless `withWelcome` is set, so tests that
+// are not about the opening read as plain exchanges.
 function makeService(
   agentState: AgentState = completeState(),
   supportsPdfInput = true,
   recorded: TurnRecord[][] = [],
+  withWelcome = false,
 ): Harness {
   const events: ChatStreamEvent[] = [];
   const agentRun = vi.fn(async (_message: string, context: RecordingContext) => {
@@ -62,6 +74,7 @@ function makeService(
     agent: { run: agentRun, supportsPdfInput } as unknown as PortfolioAgent,
     store,
     ledger,
+    ...(withWelcome ? {} : { opening: () => [] }),
   });
 
   return { service, events, agentRun, store, ledgerHasHeadroom };
@@ -448,6 +461,187 @@ describe("createChatService", () => {
       ["tool", "Portfolio"],
       ["assistant", INTERRUPTED_MARKER],
     ]);
+  });
+
+  describe("the opening of a new conversation", () => {
+    const WELCOME_CALL = {
+      id: WELCOME_TOOL_CALL_ID,
+      name: "ask_user",
+      arguments: JSON.stringify({
+        question: WELCOME_QUESTION,
+        options: WELCOME_OPTIONS,
+      }),
+    };
+    const welcomed = () => makeService(completeState(), true, [], true);
+
+    it("reads a picked starter option as the answer to the opening question", async () => {
+      const harness = welcomed();
+
+      await harness.service.streamChat(
+        { message: "Show me his projects", clientKey: "1.1.1.1", sessionId: UUID },
+        emit(harness.events),
+      );
+
+      expect((await harness.store.loadModelContext(UUID)).rows).toEqual([
+        { seq: 1, role: "user", content: WELCOME_VISITOR_MESSAGE },
+        {
+          seq: 2,
+          role: "assistant",
+          content: WELCOME_GREETING,
+          toolCalls: [WELCOME_CALL],
+        },
+        {
+          seq: 3,
+          role: "tool",
+          content: "Show me his projects",
+          toolCallId: WELCOME_TOOL_CALL_ID,
+          toolName: "ask_user",
+        },
+        { seq: 4, role: "assistant", content: "ok" },
+      ]);
+
+      const [sentMessage, sent] = harness.agentRun.mock.calls[0] as unknown as [
+        string | null,
+        { messages: Array<{ role: string }> },
+      ];
+      expect(sentMessage).toBeNull();
+      expect(sent.messages.map((entry) => entry.role)).toEqual([
+        "user",
+        "assistant",
+        "tool",
+      ]);
+    });
+
+    it("reads a typed letter against the starter options", async () => {
+      const harness = welcomed();
+
+      await harness.service.streamChat(
+        { message: "C", clientKey: "1.1.1.1", sessionId: UUID },
+        emit(harness.events),
+      );
+
+      expect((await rolesAndContent(harness))[2]).toEqual([
+        "tool",
+        WELCOME_OPTIONS[2],
+      ]);
+    });
+
+    it("keeps a first question typed by the visitor as a message", async () => {
+      const harness = welcomed();
+
+      await harness.service.streamChat(
+        {
+          message: "Does he know Kubernetes?",
+          clientKey: "1.1.1.1",
+          sessionId: UUID,
+        },
+        emit(harness.events),
+      );
+
+      expect((await rolesAndContent(harness)).slice(2)).toEqual([
+        ["tool", OTHER_ANSWER_RESULT],
+        ["user", "Does he know Kubernetes?"],
+        ["assistant", "ok"],
+      ]);
+      expect(harness.agentRun.mock.calls[0]?.[0]).toBe("Does he know Kubernetes?");
+    });
+
+    it("writes the opening once, not again on later turns", async () => {
+      const harness = welcomed();
+      for (const message of ["Show me his projects", "And his experience?"]) {
+        await harness.service.streamChat(
+          { message, clientKey: "1.1.1.1", sessionId: UUID },
+          emit(harness.events),
+        );
+      }
+
+      expect(await rolesAndContent(harness)).toEqual([
+        ["user", WELCOME_VISITOR_MESSAGE],
+        ["assistant", WELCOME_GREETING],
+        ["tool", "Show me his projects"],
+        ["assistant", "ok"],
+        ["user", "And his experience?"],
+        ["assistant", "ok"],
+      ]);
+    });
+
+    it("leaves a conversation that started before the opening existed as it is", async () => {
+      const harness = welcomed();
+      await harness.store.appendMessage(UUID, "user", "earlier question");
+      await harness.store.appendMessage(UUID, "assistant", "earlier answer");
+
+      await harness.service.streamChat(
+        { message: "B", clientKey: "1.1.1.1", sessionId: UUID },
+        emit(harness.events),
+      );
+
+      expect(await rolesAndContent(harness)).toEqual([
+        ["user", "earlier question"],
+        ["assistant", "earlier answer"],
+        ["user", "B"],
+        ["assistant", "ok"],
+      ]);
+    });
+
+    it("titles the conversation and counts messages from what the visitor did", async () => {
+      const picked = welcomed();
+      await picked.service.streamChat(
+        { message: "Show me his projects", clientKey: "1.1.1.1", sessionId: UUID },
+        emit(picked.events),
+      );
+      // The seeded "Hi" and greeting are not counted: the pick and the answer are.
+      expect((await picked.store.dashboardOverview("all")).conversations[0]).toMatchObject({
+        title: "Show me his projects",
+        messageCount: 2,
+        latestMessage: "ok",
+      });
+
+      const typed = welcomed();
+      await typed.service.streamChat(
+        { message: "Does he know Kubernetes?", clientKey: "1.1.1.1", sessionId: UUID },
+        emit(typed.events),
+      );
+      expect((await typed.store.dashboardOverview("all")).conversations[0]).toMatchObject({
+        title: "Does he know Kubernetes?",
+        messageCount: 2,
+      });
+      expect((await typed.store.dashboardOverview("all")).messagesInRange).toBe(2);
+    });
+
+    it("writes one opening when two first requests arrive together", async () => {
+      const harness = welcomed();
+      const realAppend = harness.store.appendMessages.bind(harness.store);
+      let raced = false;
+      harness.store.appendMessages = async (sessionId, messages) => {
+        if (!raced) {
+          // Another first request lands between this one's read and write.
+          raced = true;
+          await realAppend(sessionId, [
+            ...welcomeOpening(),
+            {
+              role: "tool",
+              toolCallId: WELCOME_TOOL_CALL_ID,
+              name: "ask_user",
+              content: WELCOME_OPTIONS[0],
+            },
+          ]);
+        }
+        return realAppend(sessionId, messages);
+      };
+
+      await harness.service.streamChat(
+        { message: "Show me his projects", clientKey: "1.1.1.1", sessionId: UUID },
+        emit(harness.events),
+      );
+
+      expect(await rolesAndContent(harness)).toEqual([
+        ["user", WELCOME_VISITOR_MESSAGE],
+        ["assistant", WELCOME_GREETING],
+        ["tool", WELCOME_OPTIONS[0]],
+        ["user", "Show me his projects"],
+        ["assistant", "ok"],
+      ]);
+    });
   });
 
   it("feeds prior stored history to the agent", async () => {

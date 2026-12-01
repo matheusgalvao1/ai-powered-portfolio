@@ -1,4 +1,9 @@
-import { resolveQuestionReply, type ChatStreamEvent } from "@portfolio/shared";
+import {
+  resolveQuestionReply,
+  WELCOME_OPTIONS,
+  WELCOME_QUESTION,
+  type ChatStreamEvent,
+} from "@portfolio/shared";
 
 // Attachments keep their dataUrl only for the live session so previews render;
 // persistence strips it to stay within the localStorage quota.
@@ -75,23 +80,17 @@ export function welcomeMessage(): UiMessage {
 
 // A static starter card under the welcome line. It is rendered without any
 // model call, so the first turn costs nothing until the visitor picks an
-// option or types; the choice then follows the normal ask_user answer path.
+// option or types. The server writes the same question into the new
+// conversation's history, so the reply is read as its answer.
 export function welcomeQuestionMessage(): UiMessage {
   return {
     id: "welcome-question",
     turnId: WELCOME_ID,
     role: "assistant",
     kind: "question",
-    text: "What would you like to explore first?",
+    text: WELCOME_QUESTION,
     status: "done",
-    question: {
-      options: [
-        "Tell me about his experience",
-        "Show me his projects",
-        "What does he work with?",
-        "How can I get in touch?",
-      ],
-    },
+    question: { options: [...WELCOME_OPTIONS] },
   };
 }
 

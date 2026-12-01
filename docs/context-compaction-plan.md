@@ -543,6 +543,28 @@ a result without its call.
 In summaries a question and its answer are written as dialogue
 (`Assistant asked: …`, `User chose: …`).
 
+### The opening of a conversation
+
+The client shows a greeting and four starter options without a model call.
+The first request of a conversation with nothing stored writes that opening
+into the history, in the same write as the visitor's reply:
+
+```
+user       Hi                                        origin = welcome
+assistant  <greeting> + ask_user(<question>, <options>)   origin = welcome
+```
+
+The reply is then read like the answer to any question: a starter option (or
+its letter) becomes the result of the call; anything typed closes it and
+stays a user message. The text and options are constants in
+`@portfolio/shared`, used by both the client and the API. The call id is
+fixed, so two first requests cannot both write the opening.
+
+`origin = welcome` marks rows the app wrote on the visitor's behalf. The
+model reads them; titles and message counts do not. A conversation's title is
+the first thing the visitor authored: a typed message or a picked option.
+Conversations that started before this existed are left as they are.
+
 ### Summaries
 
 The summarizer gets one line per tool call (name and clipped arguments) and a
