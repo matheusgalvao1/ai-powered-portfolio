@@ -70,6 +70,16 @@ export function ChatPanel() {
     }
   }, []);
 
+  // A question card reveals its text and options on its own, outside the
+  // messages state, so it asks the panel to follow its growth the same way
+  // streamed answer text is followed.
+  const followCardGrow = useCallback(() => {
+    if (stickToBottomRef.current) {
+      scrollToBottom();
+      updateFadeEdges();
+    }
+  }, [scrollToBottom, updateFadeEdges]);
+
   // useLayoutEffect: scroll before the browser paints, so fast token updates
   // never show content below the fold for a frame.
   useLayoutEffect(() => {
@@ -312,6 +322,7 @@ export function ChatPanel() {
               isCompact={isCompact}
               onAnswer={answerQuestion}
               onOther={focusComposer}
+              onCardGrow={followCardGrow}
               answerDisabled={isSending}
             />
           ))}

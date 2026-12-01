@@ -199,6 +199,42 @@ describe("Turn", () => {
     expect(html).toContain("message-activity");
   });
 
+  it("keeps a question card close to the text that owns the orb", () => {
+    const turn = groupTurns([
+      {
+        id: "welcome",
+        turnId: "welcome",
+        role: "assistant",
+        kind: "text",
+        text: "Welcome!",
+        status: "done",
+        final: true,
+      },
+      {
+        id: "q1",
+        turnId: "welcome",
+        role: "assistant",
+        kind: "question",
+        text: "Which project?",
+        status: "done",
+        question: { options: ["Portfolio", "Tooling"] },
+      },
+    ])[0]!;
+
+    const html = renderToStaticMarkup(
+      <Turn
+        turn={presentTurn(turn, "timeline")}
+        hasOrb
+        isCompact={false}
+        onAnswer={() => {}}
+        onOther={() => {}}
+        answerDisabled={false}
+      />,
+    );
+
+    expect(html).toContain("message assistant last compact");
+  });
+
   it("keeps the orb with narration before a tool call", () => {
     const html = renderToStaticMarkup(
       <Turn

@@ -53,6 +53,10 @@ export type UiMessage = {
   toolLabel?: string;
   question?: UiQuestion;
   attachments?: UiMessageAttachment[];
+  // Transient: a freshly arrived question reveals its text and options on
+  // screen. It is never restored (the stored shape drops unknown fields), so a
+  // transcript that is reloaded or reopened shows its cards at rest.
+  animate?: boolean;
 };
 
 export type TurnGroupStatus = "streaming" | "done" | "error" | "interrupted";
@@ -91,6 +95,7 @@ export function welcomeQuestionMessage(): UiMessage {
     text: WELCOME_QUESTION,
     status: "done",
     question: { options: [...WELCOME_OPTIONS] },
+    animate: true,
   };
 }
 
@@ -318,6 +323,7 @@ export function applyQuestion(
       text: event.question,
       status: "done",
       question: { options: event.options },
+      animate: true,
     },
   ];
 }

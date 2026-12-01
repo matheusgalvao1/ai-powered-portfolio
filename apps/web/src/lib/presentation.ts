@@ -33,6 +33,9 @@ export type PresentedBlock =
       answered: boolean;
       // Answered in the visitor's own words rather than by picking an option.
       other: boolean;
+      // A newly arrived card reveals its text and options; restored ones are
+      // shown at rest.
+      animate?: boolean;
     }
   | { kind: "error"; id: string; text: string }
   | { kind: "interrupted"; id: string };
@@ -105,6 +108,7 @@ function questionBlock(message: UiMessage): PresentedBlock | null {
     ...(message.question.selected ? { selected: message.question.selected } : {}),
     answered: message.question.answered === true,
     other: message.question.other === true,
+    ...(message.animate ? { animate: true } : {}),
   };
 }
 
