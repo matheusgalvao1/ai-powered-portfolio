@@ -376,24 +376,6 @@ export function createPostgresSessionStore({
       } satisfies StoredConversation;
     },
 
-    async appendToolCall(sessionId, name, inputJson, resultJson) {
-      assertSessionId(sessionId);
-      const timestamp = now().toISOString();
-      await pool.query(
-        `WITH allocated AS (
-           INSERT INTO sessions (id, created_at, updated_at, next_tool_call_seq)
-           VALUES ($1, $2, $2, 2)
-           ON CONFLICT (id) DO UPDATE
-             SET updated_at = EXCLUDED.updated_at,
-                 next_tool_call_seq = sessions.next_tool_call_seq + 1
-           RETURNING id, next_tool_call_seq - 1 AS seq
-         )
-         INSERT INTO tool_calls (session_id, seq, name, input_json, result_json, created_at)
-         SELECT id, seq, $3, $4, $5, $6 FROM allocated`,
-        [sessionId, timestamp, name, inputJson, resultJson, timestamp],
-      );
-    },
-
     async recordUsage(sessionId, clientKey, usage) {
       await pool.query(
         `INSERT INTO usage (session_id, client_key, input_tokens, output_tokens, created_at)

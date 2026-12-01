@@ -20,7 +20,9 @@ import { ASK_USER_TOOL_NAME } from "@portfolio/tools";
 //              tool calls it made (tool_calls); a tool row carries the id of
 //              the call it answers (tool_call_id). One sequence orders them
 //              all, so the model can be shown exactly what happened.
-//   tool_calls unused; kept only so older databases stay readable
+//   tool_calls not written or read by the app. Tool exchanges live in
+//              messages; this older table is still created so existing
+//              databases and the one-time SQLite importer keep working.
 //   usage      tokens billed per request — feeds the budget ledger and
 //              survives restarts (in-memory counters could not)
 //
@@ -62,12 +64,6 @@ export type SessionStore = {
   ): Promise<boolean>;
   dashboardOverview(range: "7d" | "30d" | "all"): Promise<DashboardOverview>;
   loadConversation(sessionId: string): Promise<StoredConversation | null>;
-  appendToolCall(
-    sessionId: string,
-    name: string,
-    inputJson: string,
-    resultJson: string,
-  ): Promise<void>;
   recordUsage(
     sessionId: string,
     clientKey: string,
@@ -520,13 +516,6 @@ export function createSessionStore({
       "ORDER BY m.seq ASC " +
       "LIMIT ?",
   );
-  const nextToolSeqStmt = db.prepare(
-    "SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM tool_calls WHERE session_id = ?",
-  );
-  const appendToolCallStmt = db.prepare(
-    "INSERT INTO tool_calls (session_id, seq, name, input_json, result_json, created_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?)",
-  );
   const recordUsageStmt = db.prepare(
     "INSERT INTO usage (session_id, client_key, input_tokens, output_tokens, created_at) " +
       "VALUES (?, ?, ?, ?, ?)",
@@ -803,19 +792,6 @@ export function createSessionStore({
         updatedAt: session.updated_at,
         messages: rows.map(toStoredConversationMessage),
       };
-    },
-
-    async appendToolCall(sessionId, name, inputJson, resultJson) {
-      assertSessionId(sessionId);
-      ensureSessionStmt.run(sessionId, now().toISOString(), now().toISOString());
-      appendToolCallStmt.run(
-        sessionId,
-        nextSeq(nextToolSeqStmt, sessionId),
-        name,
-        inputJson,
-        resultJson,
-        now().toISOString(),
-      );
     },
 
     async recordUsage(sessionId, clientKey, usage) {

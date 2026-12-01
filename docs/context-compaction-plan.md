@@ -579,6 +579,14 @@ the history, so the trigger, target and cap are 16000, 8000 and 32000, and
 the per-visitor daily budget is 400000 tokens. Tune them from the
 `[chat] context` log lines.
 
+### The older `tool_calls` table
+
+Before tool exchanges were stored in `messages`, a separate `tool_calls`
+table and an `appendToolCall` store method existed but were never called.
+The method is removed. The table and the `sessions.next_tool_call_seq` column
+are left in place: dropping them is a production schema change with no
+benefit, and the one-time SQLite importer still reads the table.
+
 ### Not done
 
 - A limit on billed tokens per turn. `MAX_AGENT_ITERATIONS` and
