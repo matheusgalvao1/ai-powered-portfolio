@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { ChatAttachment, ChatStreamEvent } from "@portfolio/shared";
+import type {
+  ChatAttachment,
+  ChatStreamEvent,
+  TurnRecord,
+} from "@portfolio/shared";
 import { ChatErrorCode } from "@portfolio/shared";
 import { contextConfig } from "@portfolio/config";
 import type { PortfolioAgent } from "../agent.js";
@@ -96,6 +100,14 @@ export function createChatService({
               `historyTokens=${window.estimatedTokens}`,
           );
         }
+        if (window.repairedRows > 0) {
+          // Metadata only. The stored history held tool calls and results that
+          // did not pair up; they were left out of this request.
+          console.warn(
+            `[chat] context_repaired requestId=${requestId} ` +
+              `sessionId=${sessionId} removed=${window.repairedRows}`,
+          );
+        }
 
         // Save the question before generating so even an abort/error turn
         // leaves the transcript (and the model's next-turn view) consistent.
@@ -108,6 +120,16 @@ export function createChatService({
         await store.appendMessage(sessionId, "user", message + attachmentNote);
         userMessageStored = true;
 
+        // Each model step is stored as soon as it is whole: the assistant row
+        // together with its tool results, then the final answer. A turn that
+        // is stopped or fails later keeps what already happened, including a
+        // tool that had a side effect.
+        let recordedRows = 0;
+        const record = async (records: TurnRecord[]) => {
+          await store.appendMessages(sessionId, records);
+          recordedRows += records.length;
+        };
+
         const result = await agent.run(
           message,
           {
@@ -115,6 +137,7 @@ export function createChatService({
             messages: window.messages,
             sessionId,
             clientKey,
+            record,
           },
           toUserAttachments(attachments),
           emit,
@@ -151,15 +174,12 @@ export function createChatService({
           return { turnStored: true };
         }
 
-        const assistantParts = result.assistantMessages.filter(
-          (part) => part.content.trim().length > 0,
-        );
-        if (assistantParts.length > 0) {
-          for (const part of assistantParts) {
-            await store.appendMessage(sessionId, "assistant", part.content);
-          }
-        } else if (!result.question) {
-          // Defensive fallback for agents that only report `answer`.
+        if (
+          recordedRows === 0 &&
+          !result.question &&
+          result.answer.trim().length > 0
+        ) {
+          // Defensive: an agent that reported an answer without recording it.
           await store.appendMessage(sessionId, "assistant", result.answer);
         }
         // A clarifying question is the assistant's last message of the turn.

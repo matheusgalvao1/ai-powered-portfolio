@@ -1,15 +1,30 @@
+import type { StoredToolCall } from "@portfolio/shared";
 import { estimateTokens } from "./estimate.js";
 
-// One stored, model-facing row. The store returns only user and assistant
-// rows, so the model never sees internal markers as their own role.
+// One stored, model-facing row. Assistant rows may carry the tool calls made
+// in that response; tool rows carry the result of one call.
 export type ContextRow = {
   seq: number;
-  role: "user" | "assistant";
+  role: "user" | "assistant" | "tool";
   content: string;
+  toolCalls?: StoredToolCall[];
+  toolCallId?: string;
+  toolName?: string;
 };
 
-// A user row starts a turn and the assistant rows after it belong to it.
-// Leading assistant rows form their own turn; two user rows in a row are two
+// What a row costs in the model's context: its text plus, for an assistant
+// row, the tool calls it carries.
+export function estimateRowTokens(row: ContextRow): number {
+  const calls =
+    row.toolCalls && row.toolCalls.length > 0
+      ? JSON.stringify(row.toolCalls)
+      : "";
+  return estimateTokens(row.content + calls);
+}
+
+// A user row starts a turn and every assistant and tool row after it belongs
+// to it, so a tool call is never separated from its result. Leading rows that
+// are not user rows form their own turn; two user rows in a row are two
 // turns, which is what a failed request with no reply looks like.
 export type Turn = {
   startSeq: number;
@@ -22,7 +37,7 @@ export function groupTurns(rows: readonly ContextRow[]): Turn[] {
   const turns: Turn[] = [];
 
   for (const row of rows) {
-    const tokens = estimateTokens(row.content);
+    const tokens = estimateRowTokens(row);
     const last = turns[turns.length - 1];
 
     if (row.role === "user" || last === undefined) {

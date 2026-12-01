@@ -31,7 +31,7 @@ stop curl or other non-browser clients.
   seconds; at most 3 concurrent streams per IP and 20 globally. These counters
   are in-memory and apply to the current single Fly machine.
 - **Cost circuit breaker:** OpenRouter usage is recorded in Postgres. The daily
-  budget is 200,000 tokens per IP and 1,000,000 tokens globally, resetting at
+  budget is 400,000 tokens per IP and 1,000,000 tokens globally, resetting at
   UTC midnight. It survives machine restarts. Usage may be under-counted if a
   request is aborted or the provider fails before reporting usage.
 - **Agent limits:** 8 iterations, 12 tool calls, and 4,096 output tokens per

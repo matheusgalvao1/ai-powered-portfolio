@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSessionStore } from "../sessionStore.js";
+import { buildWindow } from "../context/window.js";
+import type { Turn } from "../context/turns.js";
 import type { BudgetLedger } from "../budget.js";
 import type { SessionStore } from "../sessionStore.js";
 import {
@@ -393,5 +395,100 @@ describe("createCompactionService", () => {
     await expect(
       service.maybeCompact(SESSION_ID, "1.1.1.1"),
     ).resolves.toBeUndefined();
+  });
+
+  it("keeps a long tool-heavy conversation bounded and every request valid", async () => {
+    // Production defaults, and turns shaped like a real lookup: a search, a
+    // read of a whole document, then the answer. About 2,700 tokens a turn.
+    const config: CompactionConfig = {
+      compactionEnabled: true,
+      historyTriggerTokens: 16_000,
+      historyTargetTokens: 8_000,
+      historyMinVerbatimTurns: 2,
+      compactionMaxFoldTokens: 12_000,
+      summaryMaxChars: 6_000,
+    };
+    const hardCapTokens = 32_000;
+    const store = createSessionStore({ dbPath: ":memory:" });
+    const folded: Array<{ from: number; to: number }> = [];
+    const summarizer = {
+      summarize: vi.fn(async ({ turns }: { turns: readonly Turn[] }) => {
+        folded.push({
+          from: turns[0]!.startSeq,
+          to: turns[turns.length - 1]!.endSeq,
+        });
+        return { text: `${VALID}\n${"s".repeat(1_500)}`, finishReason: "stop" };
+      }),
+    } as unknown as Summarizer;
+    const service = makeService({ store, summarizer, ledger: makeLedger(), config });
+
+    let largestRequest = 0;
+    for (let turn = 0; turn < 40; turn += 1) {
+      await store.appendMessage(SESSION_ID, "user", "q".repeat(200));
+      await store.appendMessages(SESSION_ID, [
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            { id: `search_${turn}`, name: "search_content", arguments: '{"query":"x"}' },
+          ],
+        },
+        {
+          role: "tool",
+          toolCallId: `search_${turn}`,
+          name: "search_content",
+          content: "r".repeat(2_400),
+        },
+      ]);
+      await store.appendMessages(SESSION_ID, [
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            { id: `read_${turn}`, name: "read_content", arguments: '{"id":"x"}' },
+          ],
+        },
+        {
+          role: "tool",
+          toolCallId: `read_${turn}`,
+          name: "read_content",
+          content: "d".repeat(6_000),
+        },
+      ]);
+      await store.appendMessage(SESSION_ID, "assistant", "a".repeat(800));
+
+      await service.maybeCompact(SESSION_ID, "1.1.1.1");
+
+      const context = await store.loadModelContext(SESSION_ID);
+      const window = buildWindow(context.rows, context.summary, hardCapTokens);
+      largestRequest = Math.max(largestRequest, window.estimatedTokens);
+
+      // Nothing had to be cut or repaired, and the window starts on a
+      // visitor message with every result right after its call.
+      expect(window.trimmedTurns).toBe(0);
+      expect(window.repairedRows).toBe(0);
+      expect(window.messages[0]?.role).toBe("user");
+      window.messages.forEach((message, index) => {
+        if (message.role === "tool") {
+          const before = window.messages[index - 1];
+          expect(
+            before?.role === "assistant" &&
+              before.toolCalls?.some((call) => call.id === message.toolCallId),
+          ).toBe(true);
+        }
+      });
+    }
+
+    // Folds are contiguous, start where the previous one ended and never
+    // stop inside a turn (six rows each).
+    expect(folded.length).toBeGreaterThan(5);
+    let expectedStart = 1;
+    for (const range of folded) {
+      expect(range.from).toBe(expectedStart);
+      expect(range.to % 6).toBe(0);
+      expectedStart = range.to + 1;
+    }
+    // One turn above the trigger is the most a request can carry.
+    expect(largestRequest).toBeLessThan(config.historyTriggerTokens + 3_000);
   });
 });

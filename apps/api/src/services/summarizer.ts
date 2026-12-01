@@ -44,9 +44,22 @@ function clip(text: string): string {
   return `${text.slice(0, MESSAGE_CLIP_CHARS)}\n[…truncated]`;
 }
 
+// Tool lines stay short on purpose. A lookup's arguments say what was
+// searched or read; its result is left out unless it is small, because the
+// assistant's answer already records what was found and a summary is about
+// the conversation, not a copy of the knowledge base.
+const TOOL_ARGUMENTS_CLIP_CHARS = 200;
+const TOOL_RESULT_INLINE_CHARS = 300;
+
+function clipInline(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max)}…`;
+}
+
 // Assistant parts of one turn are merged into one block; each stored message
 // is clipped. Users and assistants are labelled so the summary can always
-// attribute what was said.
+// attribute what was said. Tool calls and small results appear as bracketed
+// lines in the order they happened.
 export function formatTurns(turns: readonly Turn[]): string {
   const lines: string[] = [];
 
@@ -62,7 +75,24 @@ export function formatTurns(turns: readonly Turn[]): string {
 
     for (const row of turn.rows) {
       if (row.role === "assistant") {
-        assistant.push(row.content);
+        if (row.content.trim().length > 0) {
+          assistant.push(row.content);
+        }
+        if (row.toolCalls && row.toolCalls.length > 0) {
+          flushAssistant();
+          for (const call of row.toolCalls) {
+            lines.push(
+              `[Tool call: ${call.name} ${clipInline(call.arguments, TOOL_ARGUMENTS_CLIP_CHARS)}]`,
+            );
+          }
+        }
+      } else if (row.role === "tool") {
+        flushAssistant();
+        if (row.content.length <= TOOL_RESULT_INLINE_CHARS) {
+          lines.push(
+            `[Tool result: ${row.toolName ?? "tool"} ${clipInline(row.content, TOOL_RESULT_INLINE_CHARS)}]`,
+          );
+        }
       } else {
         flushAssistant();
         lines.push(`User: ${clip(row.content)}`);

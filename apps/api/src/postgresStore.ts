@@ -1,10 +1,14 @@
 import { Pool } from "pg";
-import { UUID_PATTERN } from "@portfolio/shared";
-import type {
-  ConversationSummary,
-  DashboardOverview,
-  SessionStore,
-  StoredConversation,
+import { UUID_PATTERN, type ConversationMessage } from "@portfolio/shared";
+import {
+  dropPartialLeadingTurn,
+  toModelContextRow,
+  toStoredColumns,
+  toStoredConversationMessage,
+  type ConversationSummary,
+  type DashboardOverview,
+  type SessionStore,
+  type StoredConversation,
 } from "./sessionStore.js";
 
 // Matches the SQLite adapter's safety bound.
@@ -16,6 +20,9 @@ type QueryRow = {
   seq?: string | number;
   role?: string;
   content?: string;
+  tool_calls?: string | null;
+  tool_call_id?: string | null;
+  tool_name?: string | null;
   created_at?: string;
   updated_at?: string;
   summary?: string | null;
@@ -79,10 +86,11 @@ export function createPostgresSessionStore({
   async function loadSummaries(since: string | null): Promise<ConversationSummary[]> {
     const query = `
       SELECT s.id, s.created_at, s.updated_at,
-        COUNT(m.seq) FILTER (WHERE m.role IN ('user', 'assistant')) AS message_count,
+        COUNT(m.seq) FILTER (WHERE m.role IN ('user', 'assistant') AND m.content <> '') AS message_count,
         (SELECT content FROM messages WHERE session_id = s.id AND role = 'user'
           ORDER BY seq ASC LIMIT 1) AS title,
         (SELECT content FROM messages WHERE session_id = s.id AND role IN ('user', 'assistant')
+            AND content <> ''
           ORDER BY seq DESC LIMIT 1) AS latest_message
       FROM sessions s
       LEFT JOIN messages m ON m.session_id = s.id
@@ -101,27 +109,61 @@ export function createPostgresSessionStore({
     }));
   }
 
+  // One statement, so the rows land together or not at all: the sequence
+  // range is reserved on the session row and every message is inserted from
+  // it in order. A rejected insert (a second result for one tool call) rolls
+  // the reservation back with it.
+  async function insertMessages(
+    sessionId: string,
+    messages: readonly ConversationMessage[],
+  ): Promise<void> {
+    assertSessionId(sessionId);
+    if (messages.length === 0) {
+      return;
+    }
+
+    const timestamp = now().toISOString();
+    const columns = messages.map(toStoredColumns);
+    await pool.query(
+      `WITH allocated AS (
+         INSERT INTO sessions (id, created_at, updated_at, next_message_seq)
+         VALUES ($1, $2, $2, 1 + $3::bigint)
+         ON CONFLICT (id) DO UPDATE
+           SET updated_at = EXCLUDED.updated_at,
+               next_message_seq = sessions.next_message_seq + $3::bigint
+         RETURNING id, next_message_seq - $3::bigint AS first_seq
+       )
+       INSERT INTO messages
+         (session_id, seq, role, content, created_at, tool_calls, tool_call_id, tool_name)
+       SELECT a.id, a.first_seq + r.ord - 1, r.role, r.content, $2,
+              r.tool_calls, r.tool_call_id, r.tool_name
+       FROM allocated a,
+            unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::text[])
+              WITH ORDINALITY AS r(role, content, tool_calls, tool_call_id, tool_name, ord)`,
+      [
+        sessionId,
+        timestamp,
+        messages.length,
+        columns.map((column) => column.role),
+        columns.map((column) => column.content),
+        columns.map((column) => column.toolCalls),
+        columns.map((column) => column.toolCallId),
+        columns.map((column) => column.toolName),
+      ],
+    );
+  }
+
   return {
     async ensureSession(sessionId) {
       await ensureSessionRow(sessionId);
     },
 
     async appendMessage(sessionId, role, content) {
-      assertSessionId(sessionId);
-      const timestamp = now().toISOString();
-      await pool.query(
-        `WITH allocated AS (
-           INSERT INTO sessions (id, created_at, updated_at, next_message_seq)
-           VALUES ($1, $2, $2, 2)
-           ON CONFLICT (id) DO UPDATE
-             SET updated_at = EXCLUDED.updated_at,
-                 next_message_seq = sessions.next_message_seq + 1
-           RETURNING id, next_message_seq - 1 AS seq
-         )
-         INSERT INTO messages (session_id, seq, role, content, created_at)
-         SELECT id, seq, $3, $4, $5 FROM allocated`,
-        [sessionId, timestamp, role, content, timestamp],
-      );
+      await insertMessages(sessionId, [{ role, content }]);
+    },
+
+    async appendMessages(sessionId, messages) {
+      await insertMessages(sessionId, messages);
     },
 
     async loadModelContext(sessionId) {
@@ -134,14 +176,17 @@ export function createPostgresSessionStore({
                 s.summary_through_seq AS summary_through_seq,
                 m.seq AS seq,
                 m.role AS role,
-                m.content AS content
+                m.content AS content,
+                m.tool_calls AS tool_calls,
+                m.tool_call_id AS tool_call_id,
+                m.tool_name AS tool_name
          FROM sessions s
          LEFT JOIN LATERAL (
-           SELECT seq, role, content
+           SELECT seq, role, content, tool_calls, tool_call_id, tool_name
            FROM messages
            WHERE session_id = s.id
              AND seq > s.summary_through_seq
-             AND role IN ('user', 'assistant')
+             AND role IN ('user', 'assistant', 'tool')
            ORDER BY seq DESC
            LIMIT $2
          ) m ON true
@@ -153,34 +198,31 @@ export function createPostgresSessionStore({
         return { summary: null, summaryThroughSeq: 0, rows: [] };
       }
 
-      const messageRows = rows.filter(
-        (row) =>
-          row.seq !== null && row.seq !== undefined && row.content !== null,
-      );
+      const messageRows = rows
+        .filter((row) => row.seq !== null && row.seq !== undefined)
+        .map((row) =>
+          toModelContextRow({
+            seq: row.seq ?? null,
+            role: row.role ?? null,
+            content: row.content ?? null,
+            tool_calls: row.tool_calls,
+            tool_call_id: row.tool_call_id,
+            tool_name: row.tool_name,
+          }),
+        );
       // The subquery returns the newest rows; if the safety bound cut the
       // history, keep the newest limit and drop a partial leading turn.
       const bounded =
         messageRows.length > CONTEXT_ROW_LIMIT
-          ? messageRows.slice(messageRows.length - CONTEXT_ROW_LIMIT)
+          ? dropPartialLeadingTurn(
+              messageRows.slice(messageRows.length - CONTEXT_ROW_LIMIT),
+            )
           : messageRows;
-      let start = 0;
-      if (messageRows.length > CONTEXT_ROW_LIMIT) {
-        while (bounded[start]?.role === "assistant") {
-          start += 1;
-        }
-      }
 
       return {
         summary: rows[0]?.summary ?? null,
         summaryThroughSeq: numberValue(rows[0]?.summary_through_seq),
-        rows: bounded.slice(start).map((row) => ({
-          seq: numberValue(row.seq),
-          role:
-            row.role === "assistant"
-              ? ("assistant" as const)
-              : ("user" as const),
-          content: row.content!,
-        })),
+        rows: bounded,
       };
     },
 
@@ -194,14 +236,17 @@ export function createPostgresSessionStore({
                 s.summary_through_seq AS summary_through_seq,
                 m.seq AS seq,
                 m.role AS role,
-                m.content AS content
+                m.content AS content,
+                m.tool_calls AS tool_calls,
+                m.tool_call_id AS tool_call_id,
+                m.tool_name AS tool_name
          FROM sessions s
          LEFT JOIN LATERAL (
-           SELECT seq, role, content
+           SELECT seq, role, content, tool_calls, tool_call_id, tool_name
            FROM messages
            WHERE session_id = s.id
              AND seq > s.summary_through_seq
-             AND role IN ('user', 'assistant')
+             AND role IN ('user', 'assistant', 'tool')
            ORDER BY seq ASC
            LIMIT $2
          ) m ON true
@@ -219,18 +264,17 @@ export function createPostgresSessionStore({
       }
 
       const messages = rows
-        .filter(
-          (row) =>
-            row.seq !== null && row.seq !== undefined && row.content !== null,
-        )
-        .map((row) => ({
-          seq: numberValue(row.seq),
-          role:
-            row.role === "assistant"
-              ? ("assistant" as const)
-              : ("user" as const),
-          content: row.content!,
-        }));
+        .filter((row) => row.seq !== null && row.seq !== undefined)
+        .map((row) =>
+          toModelContextRow({
+            seq: row.seq ?? null,
+            role: row.role ?? null,
+            content: row.content ?? null,
+            tool_calls: row.tool_calls,
+            tool_call_id: row.tool_call_id,
+            tool_name: row.tool_name,
+          }),
+        );
       const truncated = messages.length > CONTEXT_ROW_LIMIT;
 
       return {
@@ -263,11 +307,11 @@ export function createPostgresSessionStore({
           : pool.query<QueryRow>("SELECT COUNT(*) AS count FROM sessions"),
         since
           ? pool.query<QueryRow>(
-              "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant') AND created_at >= $1",
+              "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant') AND content <> '' AND created_at >= $1",
               [since],
             )
           : pool.query<QueryRow>(
-              "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant')",
+              "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant') AND content <> ''",
             ),
         loadSummaries(since),
       ]);
@@ -284,7 +328,7 @@ export function createPostgresSessionStore({
       const [sessionResult, messagesResult] = await Promise.all([
         pool.query<QueryRow>("SELECT created_at, updated_at FROM sessions WHERE id = $1", [sessionId]),
         pool.query<QueryRow>(
-          "SELECT seq, role, content, created_at FROM messages WHERE session_id = $1 ORDER BY seq ASC",
+          "SELECT seq, role, content, created_at, tool_calls, tool_name FROM messages WHERE session_id = $1 ORDER BY seq ASC",
           [sessionId],
         ),
       ]);
@@ -294,15 +338,16 @@ export function createPostgresSessionStore({
         sessionId,
         createdAt: session.created_at!,
         updatedAt: session.updated_at!,
-        messages: messagesResult.rows.map((row) => ({
-          seq: numberValue(row.seq),
-          role:
-            row.role === "assistant" || row.role === "summary"
-              ? row.role
-              : ("user" as const),
-          content: row.content!,
-          createdAt: row.created_at!,
-        })),
+        messages: messagesResult.rows.map((row) =>
+          toStoredConversationMessage({
+            seq: numberValue(row.seq),
+            role: row.role!,
+            content: row.content!,
+            created_at: row.created_at!,
+            tool_calls: row.tool_calls,
+            tool_name: row.tool_name,
+          }),
+        ),
       } satisfies StoredConversation;
     },
 

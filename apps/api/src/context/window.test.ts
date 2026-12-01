@@ -77,4 +77,64 @@ describe("buildWindow", () => {
     expect(window.estimatedTokens).toBe(0);
     expect(window.trimmedTurns).toBe(0);
   });
+
+  it("passes tool calls and results through in the model's shape", () => {
+    const toolCalls = [{ id: "c1", name: "read_content", arguments: "{}" }];
+    const window = buildWindow(
+      [
+        { seq: 1, role: "user", content: "question" },
+        { seq: 2, role: "assistant", content: "", toolCalls },
+        { seq: 3, role: "tool", content: "result", toolCallId: "c1", toolName: "read_content" },
+        { seq: 4, role: "assistant", content: "answer" },
+      ],
+      null,
+      1_000,
+    );
+
+    expect(window.messages).toEqual([
+      { role: "user", content: "question" },
+      { role: "assistant", content: "", toolCalls },
+      { role: "tool", toolCallId: "c1", name: "read_content", content: "result" },
+      { role: "assistant", content: "answer" },
+    ]);
+    expect(window.repairedRows).toBe(0);
+  });
+
+  it("drops whole turns, never half of a tool exchange", () => {
+    const toolCalls = [{ id: "c1", name: "read_content", arguments: "{}" }];
+    const window = buildWindow(
+      [
+        { seq: 1, role: "user", content: text(10) },
+        { seq: 2, role: "assistant", content: "", toolCalls },
+        { seq: 3, role: "tool", content: text(40), toolCallId: "c1", toolName: "read_content" },
+        { seq: 4, role: "assistant", content: text(10) },
+        { seq: 5, role: "user", content: text(10) },
+        { seq: 6, role: "assistant", content: text(10) },
+      ],
+      null,
+      30,
+    );
+
+    expect(window.messages.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+    ]);
+    expect(window.trimmedTurns).toBe(1);
+    expect(window.repairedRows).toBe(0);
+  });
+
+  it("reports rows it had to leave out because they did not pair up", () => {
+    const window = buildWindow(
+      [
+        { seq: 1, role: "user", content: "question" },
+        { seq: 2, role: "tool", content: "result", toolCallId: "lost", toolName: "read_content" },
+        { seq: 3, role: "assistant", content: "answer" },
+      ],
+      null,
+      1_000,
+    );
+
+    expect(window.messages).toHaveLength(2);
+    expect(window.repairedRows).toBe(1);
+  });
 });

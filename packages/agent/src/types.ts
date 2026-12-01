@@ -1,4 +1,4 @@
-import type { ChatStreamEvent } from "@portfolio/shared";
+import type { ChatStreamEvent, TurnRecord } from "@portfolio/shared";
 import type { ToolRegistry } from "@portfolio/tools";
 
 // A file the user attached to the current request: base64 payload only, no
@@ -124,6 +124,12 @@ export type AgentLoopDeps = {
   // generation stops burning tokens upstream instead of running to completion
   // into a closed socket.
   signal?: AbortSignal | undefined;
+  // Called with what each model step added to the transcript, as soon as the
+  // step is whole: an assistant row together with the results of every tool
+  // call it made, or the final answer. A call is never reported without its
+  // result, so a turn stopped half-way cannot leave one dangling. Awaited, so
+  // rows reach the store in the order the model produced them.
+  record?: ((records: TurnRecord[]) => Promise<void> | void) | undefined;
 };
 
 export type EmitFn = (event: ChatStreamEvent) => void;

@@ -1482,6 +1482,14 @@ body {
   border-style: dashed;
 }
 
+.admin-message.tool {
+  border-style: dotted;
+}
+
+.admin-message.tool > summary {
+  cursor: pointer;
+}
+
 .admin-message-meta {
   display: flex;
   justify-content: space-between;

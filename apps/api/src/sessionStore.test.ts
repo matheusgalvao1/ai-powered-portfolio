@@ -294,6 +294,174 @@ describe("createSessionStore", () => {
     }
   });
 
+  const TOOL_STEP = [
+    {
+      role: "assistant" as const,
+      content: "Checking.",
+      toolCalls: [{ id: "call_a", name: "read_content", arguments: '{"id":"x"}' }],
+    },
+    {
+      role: "tool" as const,
+      toolCallId: "call_a",
+      name: "read_content",
+      content: '{"found":true}',
+    },
+  ];
+
+  it("stores a tool exchange and returns it in the model's order", async () => {
+    const { store } = makeStore();
+    await store.appendMessage(UUID, "user", "q1");
+    await store.appendMessages(UUID, TOOL_STEP);
+    await store.appendMessage(UUID, "assistant", "a1");
+
+    expect((await store.loadModelContext(UUID)).rows).toEqual([
+      { seq: 1, role: "user", content: "q1" },
+      {
+        seq: 2,
+        role: "assistant",
+        content: "Checking.",
+        toolCalls: [{ id: "call_a", name: "read_content", arguments: '{"id":"x"}' }],
+      },
+      {
+        seq: 3,
+        role: "tool",
+        content: '{"found":true}',
+        toolCallId: "call_a",
+        toolName: "read_content",
+      },
+      { seq: 4, role: "assistant", content: "a1" },
+    ]);
+    expect((await store.loadCompactionContext(UUID)).rows).toHaveLength(4);
+  });
+
+  it("refuses a second result for the same tool call and writes nothing", async () => {
+    const { store } = makeStore();
+    await store.appendMessage(UUID, "user", "q1");
+    await store.appendMessages(UUID, TOOL_STEP);
+
+    await expect(
+      store.appendMessages(UUID, [
+        { role: "user", content: "must not be stored" },
+        { role: "tool", toolCallId: "call_a", name: "read_content", content: "again" },
+      ]),
+    ).rejects.toThrow();
+
+    expect((await store.loadModelContext(UUID)).rows.map((row) => row.seq)).toEqual([
+      1, 2, 3,
+    ]);
+    // The same call id in another conversation is a different call.
+    await store.appendMessages(OTHER_UUID, TOOL_STEP);
+  });
+
+  it("shows tool rows in the transcript without counting them as messages", async () => {
+    const { store } = makeStore();
+    await store.appendMessage(UUID, "user", "q1");
+    await store.appendMessages(UUID, [
+      { ...TOOL_STEP[0]!, content: "" },
+      TOOL_STEP[1]!,
+    ]);
+    await store.appendMessage(UUID, "assistant", "a1");
+
+    const overview = await store.dashboardOverview("all");
+    expect(overview.messagesInRange).toBe(2);
+    expect(overview.conversations[0]).toMatchObject({
+      messageCount: 2,
+      title: "q1",
+      latestMessage: "a1",
+    });
+
+    const transcript = await store.loadConversation(UUID);
+    expect(
+      transcript?.messages.map(({ role, content, toolNames, toolName }) => ({
+        role,
+        content,
+        toolNames,
+        toolName,
+      })),
+    ).toEqual([
+      { role: "user", content: "q1", toolNames: undefined, toolName: undefined },
+      { role: "assistant", content: "", toolNames: ["read_content"], toolName: undefined },
+      { role: "tool", content: '{"found":true}', toolNames: undefined, toolName: "read_content" },
+      { role: "assistant", content: "a1", toolNames: undefined, toolName: undefined },
+    ]);
+  });
+
+  it("starts a row-bounded context on a user row, not inside a tool exchange", async () => {
+    const { store } = makeStore();
+    await store.appendMessage(UUID, "user", "q0");
+    await store.appendMessages(UUID, TOOL_STEP);
+    for (let index = 0; index < 199; index += 1) {
+      await store.appendMessage(UUID, "user", `q${index + 1}`);
+      await store.appendMessage(UUID, "assistant", `a${index + 1}`);
+    }
+
+    // 401 rows: the newest 400 would begin with the assistant row of the
+    // tool exchange, so that row and its result are dropped too.
+    const context = await store.loadModelContext(UUID);
+    expect(context.rows[0]).toMatchObject({ seq: 4, role: "user", content: "q1" });
+    expect(context.rows.some((row) => row.role === "tool")).toBe(false);
+  });
+
+  it("rebuilds an older messages table so it accepts tool rows", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "portfolio-store-"));
+    const dbPath = join(directory, "sessions.db");
+    try {
+      const legacy = new DatabaseSync(dbPath);
+      legacy.exec(`
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          summary TEXT,
+          summary_through_seq INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE messages (
+          session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          seq INTEGER NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'summary')),
+          content TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (session_id, seq)
+        );
+        CREATE INDEX idx_messages_session ON messages (session_id, seq);
+        INSERT INTO sessions VALUES ('${UUID}', '2026-01-01', '2026-01-01', 'old summary', 1);
+        INSERT INTO messages VALUES ('${UUID}', 1, 'user', 'q1', '2026-01-01');
+        INSERT INTO messages VALUES ('${UUID}', 2, 'assistant', 'a1', '2026-01-02');
+      `);
+      legacy.close();
+
+      const store = createSessionStore({ dbPath });
+      try {
+        await store.appendMessages(UUID, TOOL_STEP);
+
+        expect(await store.loadModelContext(UUID)).toMatchObject({
+          summary: "old summary",
+          summaryThroughSeq: 1,
+          rows: [
+            { seq: 2, role: "assistant", content: "a1" },
+            { seq: 3, role: "assistant", content: "Checking." },
+            { seq: 4, role: "tool", toolCallId: "call_a" },
+          ],
+        });
+        expect(
+          (await store.loadConversation(UUID))?.messages.map((row) => row.createdAt),
+        ).toEqual(expect.arrayContaining(["2026-01-01", "2026-01-02"]));
+      } finally {
+        await store.close();
+      }
+
+      // Opening it again must not rebuild a second time or lose rows.
+      const reopened = createSessionStore({ dbPath });
+      try {
+        expect((await reopened.loadConversation(UUID))?.messages).toHaveLength(4);
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("refuses non-UUID sessionIds instead of writing them", async () => {
     const { store } = makeStore();
     await expect(store.appendMessage("../../evil", "user", "x")).rejects.toThrow();

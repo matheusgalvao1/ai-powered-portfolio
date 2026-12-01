@@ -1,7 +1,11 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { UUID_PATTERN } from "@portfolio/shared";
+import {
+  UUID_PATTERN,
+  type ConversationMessage,
+  type StoredToolCall,
+} from "@portfolio/shared";
 
 // Server-side session store backed by SQLite (node:sqlite, no dependency).
 // This is the source of truth for what the model sees and for recruiter
@@ -9,8 +13,12 @@ import { UUID_PATTERN } from "@portfolio/shared";
 //
 //   sessions   one row per conversation (keyed by the client-generated UUID),
 //              carrying the rolling summary and its cursor
-//   messages   the full transcript, append-only — user/assistant turns
-//   tool_calls every tool invocation + result, append-only
+//   messages   the full transcript, append-only — user and assistant rows,
+//              and one row per tool result. An assistant row carries the
+//              tool calls it made (tool_calls); a tool row carries the id of
+//              the call it answers (tool_call_id). One sequence orders them
+//              all, so the model can be shown exactly what happened.
+//   tool_calls unused; kept only so older databases stay readable
 //   usage      tokens billed per request — feeds the budget ledger and
 //              survives restarts (in-memory counters could not)
 //
@@ -22,6 +30,13 @@ export type SessionStore = {
     sessionId: string,
     role: "user" | "assistant",
     content: string,
+  ): Promise<void>;
+  // Several rows in one atomic write, in order. Used for a model step: the
+  // assistant row and the results of its tool calls land together or not at
+  // all, so the transcript never holds a call without its result.
+  appendMessages(
+    sessionId: string,
+    messages: readonly ConversationMessage[],
   ): Promise<void>;
   // Summary, cursor and the rows after the cursor, read together. The token
   // budget and turn grouping live in src/context, so both adapters return the
@@ -60,9 +75,113 @@ export type SessionStore = {
 
 export type ModelContextRow = {
   seq: number;
-  role: "user" | "assistant";
+  role: "user" | "assistant" | "tool";
   content: string;
+  // Assistant rows only: the tool calls made in that response.
+  toolCalls?: StoredToolCall[];
+  // Tool rows only: the call this result answers, and the tool's name.
+  toolCallId?: string;
+  toolName?: string;
 };
+
+type StoredRow = {
+  seq: number | string | null;
+  role: string | null;
+  content: string | null;
+  tool_calls?: string | null;
+  tool_call_id?: string | null;
+  tool_name?: string | null;
+};
+
+function parseToolCalls(raw: string | null | undefined): StoredToolCall[] {
+  if (!raw) {
+    return [];
+  }
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) {
+      return [];
+    }
+    return value.filter(
+      (call): call is StoredToolCall =>
+        typeof call === "object" &&
+        call !== null &&
+        typeof (call as StoredToolCall).id === "string" &&
+        typeof (call as StoredToolCall).name === "string" &&
+        typeof (call as StoredToolCall).arguments === "string",
+    );
+  } catch {
+    // A row that cannot be parsed is treated as having no calls; the history
+    // repair then drops any results that were paired with it.
+    return [];
+  }
+}
+
+// Shared by both adapters so they return the same row shape.
+export function toModelContextRow(row: StoredRow): ModelContextRow {
+  const base = { seq: Number(row.seq), content: row.content ?? "" };
+
+  if (row.role === "tool") {
+    return {
+      ...base,
+      role: "tool",
+      toolCallId: row.tool_call_id ?? "",
+      toolName: row.tool_name ?? "",
+    };
+  }
+  if (row.role === "assistant") {
+    const toolCalls = parseToolCalls(row.tool_calls);
+    return {
+      ...base,
+      role: "assistant",
+      ...(toolCalls.length > 0 ? { toolCalls } : {}),
+    };
+  }
+  return { ...base, role: "user" };
+}
+
+// The column values for one new row, in the order both adapters insert them.
+export function toStoredColumns(message: ConversationMessage): {
+  role: "user" | "assistant" | "tool";
+  content: string;
+  toolCalls: string | null;
+  toolCallId: string | null;
+  toolName: string | null;
+} {
+  if (message.role === "tool") {
+    return {
+      role: "tool",
+      content: message.content,
+      toolCalls: null,
+      toolCallId: message.toolCallId,
+      toolName: message.name,
+    };
+  }
+  return {
+    role: message.role,
+    content: message.content,
+    toolCalls:
+      message.role === "assistant" &&
+      message.toolCalls &&
+      message.toolCalls.length > 0
+        ? JSON.stringify(message.toolCalls)
+        : null,
+    toolCallId: null,
+    toolName: null,
+  };
+}
+
+// A context cut by the row bound must start on a user row: a leading
+// assistant or tool row would be the tail of a turn whose start was cut.
+export function dropPartialLeadingTurn(
+  rows: readonly ModelContextRow[],
+): ModelContextRow[] {
+  let start = 0;
+  while (start < rows.length && rows[start]!.role !== "user") {
+    start += 1;
+  }
+  return rows.slice(start);
+}
 
 export type ModelContext = {
   summary: string | null;
@@ -94,11 +213,42 @@ export type StoredConversation = {
   updatedAt: string;
   messages: Array<{
     seq: number;
-    role: "user" | "assistant" | "summary";
+    role: "user" | "assistant" | "summary" | "tool";
     content: string;
     createdAt: string;
+    // Assistant rows: names of the tools called in that response.
+    toolNames?: string[];
+    // Tool rows: the tool that produced this result.
+    toolName?: string;
   }>;
 };
+
+export function toStoredConversationMessage(row: {
+  seq: number | string;
+  role: string;
+  content: string;
+  created_at: string;
+  tool_calls?: string | null;
+  tool_name?: string | null;
+}): StoredConversation["messages"][number] {
+  const base = {
+    seq: Number(row.seq),
+    content: row.content,
+    createdAt: row.created_at,
+  };
+  if (row.role === "tool") {
+    return { ...base, role: "tool", toolName: row.tool_name ?? "" };
+  }
+  if (row.role === "assistant") {
+    const toolNames = parseToolCalls(row.tool_calls).map((call) => call.name);
+    return {
+      ...base,
+      role: "assistant",
+      ...(toolNames.length > 0 ? { toolNames } : {}),
+    };
+  }
+  return { ...base, role: row.role === "summary" ? "summary" : "user" };
+}
 
 export type DashboardOverview = {
   totalConversations: number;
@@ -133,11 +283,14 @@ export function createSessionStore({
     );
 
     CREATE TABLE IF NOT EXISTS messages (
-      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-      seq        INTEGER NOT NULL,
-      role       TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'summary')),
-      content    TEXT NOT NULL,
-      created_at TEXT NOT NULL,
+      session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      seq          INTEGER NOT NULL,
+      role         TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'summary', 'tool')),
+      content      TEXT NOT NULL,
+      created_at   TEXT NOT NULL,
+      tool_calls   TEXT,
+      tool_call_id TEXT,
+      tool_name    TEXT,
       PRIMARY KEY (session_id, seq)
     );
 
@@ -162,10 +315,45 @@ export function createSessionStore({
       created_at    TEXT NOT NULL
     );
 
-    CREATE INDEX IF NOT EXISTS idx_messages_session ON messages (session_id, seq);
     CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON tool_calls (session_id, seq);
     CREATE INDEX IF NOT EXISTS idx_usage_day ON usage (created_at);
     CREATE INDEX IF NOT EXISTS idx_usage_client_day ON usage (client_key, created_at);
+  `);
+
+  // Databases created before tool rows were stored have a messages table
+  // whose role check rejects them and that lacks the tool columns. SQLite
+  // cannot alter a check constraint, so the table is rebuilt once.
+  const messageColumns = db.prepare("PRAGMA table_info(messages)").all() as Array<{
+    name: string;
+  }>;
+  if (!messageColumns.some((column) => column.name === "tool_call_id")) {
+    db.exec(`
+      BEGIN;
+      CREATE TABLE messages_rebuilt (
+        session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        seq          INTEGER NOT NULL,
+        role         TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'summary', 'tool')),
+        content      TEXT NOT NULL,
+        created_at   TEXT NOT NULL,
+        tool_calls   TEXT,
+        tool_call_id TEXT,
+        tool_name    TEXT,
+        PRIMARY KEY (session_id, seq)
+      );
+      INSERT INTO messages_rebuilt (session_id, seq, role, content, created_at)
+        SELECT session_id, seq, role, content, created_at FROM messages;
+      DROP TABLE messages;
+      ALTER TABLE messages_rebuilt RENAME TO messages;
+      COMMIT;
+    `);
+  }
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_messages_session ON messages (session_id, seq);
+    -- One result per tool call. Two requests answering the same call cannot
+    -- both be stored, which would make the history invalid for the provider.
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_tool_result
+      ON messages (session_id, tool_call_id) WHERE role = 'tool';
   `);
 
   // Databases created before compaction existed need the two columns added.
@@ -200,16 +388,20 @@ export function createSessionStore({
     "SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM messages WHERE session_id = ?",
   );
   const appendMessageStmt = db.prepare(
-    "INSERT INTO messages (session_id, seq, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO messages " +
+      "(session_id, seq, role, content, created_at, tool_calls, tool_call_id, tool_name) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   );
   const contextStmt = db.prepare(
     "SELECT s.summary AS summary, s.summary_through_seq AS summary_through_seq, " +
-      "m.seq AS seq, m.role AS role, m.content AS content " +
+      "m.seq AS seq, m.role AS role, m.content AS content, " +
+      "m.tool_calls AS tool_calls, m.tool_call_id AS tool_call_id, " +
+      "m.tool_name AS tool_name " +
       "FROM sessions s " +
       "LEFT JOIN messages m " +
       "  ON m.session_id = s.id " +
       " AND m.seq > s.summary_through_seq " +
-      " AND m.role IN ('user', 'assistant') " +
+      " AND m.role IN ('user', 'assistant', 'tool') " +
       "WHERE s.id = ? " +
       "ORDER BY m.seq DESC " +
       "LIMIT ?",
@@ -220,12 +412,14 @@ export function createSessionStore({
   );
   const compactionContextStmt = db.prepare(
     "SELECT s.summary AS summary, s.summary_through_seq AS summary_through_seq, " +
-      "m.seq AS seq, m.role AS role, m.content AS content " +
+      "m.seq AS seq, m.role AS role, m.content AS content, " +
+      "m.tool_calls AS tool_calls, m.tool_call_id AS tool_call_id, " +
+      "m.tool_name AS tool_name " +
       "FROM sessions s " +
       "LEFT JOIN messages m " +
       "  ON m.session_id = s.id " +
       " AND m.seq > s.summary_through_seq " +
-      " AND m.role IN ('user', 'assistant') " +
+      " AND m.role IN ('user', 'assistant', 'tool') " +
       "WHERE s.id = ? " +
       "ORDER BY m.seq ASC " +
       "LIMIT ?",
@@ -256,16 +450,16 @@ export function createSessionStore({
     "SELECT COUNT(*) AS count FROM sessions WHERE updated_at >= ?",
   );
   const countMessagesStmt = db.prepare(
-    "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant')",
+    "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant') AND content <> ''",
   );
   const countMessagesSinceStmt = db.prepare(
-    "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant') AND created_at >= ?",
+    "SELECT COUNT(*) AS count FROM messages WHERE role IN ('user', 'assistant') AND content <> '' AND created_at >= ?",
   );
   const conversationSummariesAllStmt = db.prepare(`
     SELECT s.id, s.created_at, s.updated_at,
-      COUNT(CASE WHEN m.role IN ('user', 'assistant') THEN 1 END) AS message_count,
+      COUNT(CASE WHEN m.role IN ('user', 'assistant') AND m.content <> '' THEN 1 END) AS message_count,
       (SELECT content FROM messages WHERE session_id = s.id AND role = 'user' ORDER BY seq ASC LIMIT 1) AS title,
-      (SELECT content FROM messages WHERE session_id = s.id AND role IN ('user', 'assistant') ORDER BY seq DESC LIMIT 1) AS latest_message
+      (SELECT content FROM messages WHERE session_id = s.id AND role IN ('user', 'assistant') AND content <> '' ORDER BY seq DESC LIMIT 1) AS latest_message
     FROM sessions s
     LEFT JOIN messages m ON m.session_id = s.id
     GROUP BY s.id
@@ -274,9 +468,9 @@ export function createSessionStore({
   `);
   const conversationSummariesSinceStmt = db.prepare(`
     SELECT s.id, s.created_at, s.updated_at,
-      COUNT(CASE WHEN m.role IN ('user', 'assistant') THEN 1 END) AS message_count,
+      COUNT(CASE WHEN m.role IN ('user', 'assistant') AND m.content <> '' THEN 1 END) AS message_count,
       (SELECT content FROM messages WHERE session_id = s.id AND role = 'user' ORDER BY seq ASC LIMIT 1) AS title,
-      (SELECT content FROM messages WHERE session_id = s.id AND role IN ('user', 'assistant') ORDER BY seq DESC LIMIT 1) AS latest_message
+      (SELECT content FROM messages WHERE session_id = s.id AND role IN ('user', 'assistant') AND content <> '' ORDER BY seq DESC LIMIT 1) AS latest_message
     FROM sessions s
     LEFT JOIN messages m ON m.session_id = s.id
     WHERE s.updated_at >= ?
@@ -285,11 +479,47 @@ export function createSessionStore({
     LIMIT ?
   `);
   const conversationMessagesStmt = db.prepare(
-    "SELECT seq, role, content, created_at FROM messages WHERE session_id = ? ORDER BY seq ASC",
+    "SELECT seq, role, content, created_at, tool_calls, tool_name FROM messages WHERE session_id = ? ORDER BY seq ASC",
   );
 
   function nextSeq(stmt: StatementSync, sessionId: string): number {
     return (stmt.get(sessionId) as { next: number } | undefined)?.next ?? 1;
+  }
+
+  // node:sqlite is synchronous, so nothing else runs between BEGIN and COMMIT.
+  function insertMessages(
+    sessionId: string,
+    messages: readonly ConversationMessage[],
+  ): void {
+    assertSessionId(sessionId);
+    if (messages.length === 0) {
+      return;
+    }
+
+    db.exec("BEGIN");
+    try {
+      const timestamp = now().toISOString();
+      ensureSessionStmt.run(sessionId, timestamp, timestamp);
+      let seq = nextSeq(nextSeqStmt, sessionId);
+      for (const message of messages) {
+        const columns = toStoredColumns(message);
+        appendMessageStmt.run(
+          sessionId,
+          seq,
+          columns.role,
+          columns.content,
+          timestamp,
+          columns.toolCalls,
+          columns.toolCallId,
+          columns.toolName,
+        );
+        seq += 1;
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   function rangeStart(range: "7d" | "30d" | "all"): string | null {
@@ -325,15 +555,11 @@ export function createSessionStore({
     },
 
     async appendMessage(sessionId, role, content) {
-      assertSessionId(sessionId);
-      ensureSessionStmt.run(sessionId, now().toISOString(), now().toISOString());
-      appendMessageStmt.run(
-        sessionId,
-        nextSeq(nextSeqStmt, sessionId),
-        role,
-        content,
-        now().toISOString(),
-      );
+      insertMessages(sessionId, [{ role, content }]);
+    },
+
+    async appendMessages(sessionId, messages) {
+      insertMessages(sessionId, messages);
     },
 
     async loadModelContext(sessionId) {
@@ -344,34 +570,26 @@ export function createSessionStore({
         seq: number | null;
         role: string | null;
         content: string | null;
+        tool_calls: string | null;
+        tool_call_id: string | null;
+        tool_name: string | null;
       }>;
       if (rows.length === 0) {
         return { summary: null, summaryThroughSeq: 0, rows: [] };
       }
 
       let messages = rows
-        .filter(
-          (row) =>
-            row.seq !== null && row.role !== null && row.content !== null,
-        )
-        .map((row) => ({
-          seq: Number(row.seq),
-          role:
-            row.role === "assistant"
-              ? ("assistant" as const)
-              : ("user" as const),
-          content: row.content as string,
-        }))
+        .filter((row) => row.seq !== null && row.role !== null)
+        .map(toModelContextRow)
         .reverse();
 
       // The query returns the newest rows first. If the safety bound cut the
       // history, drop the oldest of those rows and a partial leading turn so
       // the window starts on a user row.
       if (messages.length > CONTEXT_ROW_LIMIT) {
-        messages = messages.slice(messages.length - CONTEXT_ROW_LIMIT);
-        while (messages[0]?.role === "assistant") {
-          messages.shift();
-        }
+        messages = dropPartialLeadingTurn(
+          messages.slice(messages.length - CONTEXT_ROW_LIMIT),
+        );
       }
 
       return {
@@ -392,6 +610,9 @@ export function createSessionStore({
         seq: number | null;
         role: string | null;
         content: string | null;
+        tool_calls: string | null;
+        tool_call_id: string | null;
+        tool_name: string | null;
       }>;
       if (rows.length === 0) {
         return {
@@ -404,18 +625,8 @@ export function createSessionStore({
 
       // Oldest first. One extra row tells us whether more are waiting.
       const messages = rows
-        .filter(
-          (row) =>
-            row.seq !== null && row.role !== null && row.content !== null,
-        )
-        .map((row) => ({
-          seq: Number(row.seq),
-          role:
-            row.role === "assistant"
-              ? ("assistant" as const)
-              : ("user" as const),
-          content: row.content as string,
-        }));
+        .filter((row) => row.seq !== null && row.role !== null)
+        .map(toModelContextRow);
       const truncated = messages.length > CONTEXT_ROW_LIMIT;
 
       return {
@@ -469,6 +680,8 @@ export function createSessionStore({
         role: string;
         content: string;
         created_at: string;
+        tool_calls: string | null;
+        tool_name: string | null;
       }>;
       if (rows.length === 0) {
         return null;
@@ -483,12 +696,7 @@ export function createSessionStore({
         sessionId,
         createdAt: session.created_at,
         updatedAt: session.updated_at,
-        messages: rows.map((row) => ({
-          seq: row.seq,
-          role: row.role === "assistant" || row.role === "summary" ? row.role : "user",
-          content: row.content,
-          createdAt: row.created_at,
-        })),
+        messages: rows.map(toStoredConversationMessage),
       };
     },
 

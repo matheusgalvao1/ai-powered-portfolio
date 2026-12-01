@@ -12,9 +12,7 @@ import {
 
 const VALID = `${SUMMARY_HEADINGS[0]}\nThe user asked about the API.`;
 
-function turn(
-  rows: Array<{ seq: number; role: "user" | "assistant"; content: string }>,
-): Turn {
+function turn(rows: Turn["rows"]): Turn {
   return {
     startSeq: rows[0]!.seq,
     endSeq: rows[rows.length - 1]!.seq,
@@ -34,6 +32,87 @@ describe("formatTurns", () => {
         ]),
       ]),
     ).toBe("User: Question\nAssistant: Narration.\nAnswer.");
+  });
+
+  it("records tool calls in order and leaves large results out", () => {
+    expect(
+      formatTurns([
+        turn([
+          { seq: 1, role: "user", content: "What did he build?" },
+          {
+            seq: 2,
+            role: "assistant",
+            content: "Let me check.",
+            toolCalls: [
+              { id: "c1", name: "read_content", arguments: '{"id":"projects/api"}' },
+            ],
+          },
+          {
+            seq: 3,
+            role: "tool",
+            content: "x".repeat(2_000),
+            toolCallId: "c1",
+            toolName: "read_content",
+          },
+          { seq: 4, role: "assistant", content: "He built an API." },
+        ]),
+      ]),
+    ).toBe(
+      [
+        "User: What did he build?",
+        "Assistant: Let me check.",
+        '[Tool call: read_content {"id":"projects/api"}]',
+        "Assistant: He built an API.",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps a small tool result, such as whether an action succeeded", () => {
+    expect(
+      formatTurns([
+        turn([
+          {
+            seq: 1,
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              { id: "c1", name: "notify_owner", arguments: '{"note":"hello"}' },
+            ],
+          },
+          {
+            seq: 2,
+            role: "tool",
+            content: '{"notified":true}',
+            toolCallId: "c1",
+            toolName: "notify_owner",
+          },
+        ]),
+      ]),
+    ).toBe(
+      '[Tool call: notify_owner {"note":"hello"}]\n[Tool result: notify_owner {"notified":true}]',
+    );
+  });
+
+  it("clips long tool arguments to one short line", () => {
+    const formatted = formatTurns([
+      turn([
+        {
+          seq: 1,
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            {
+              id: "c1",
+              name: "search_content",
+              arguments: JSON.stringify({ query: "word\n".repeat(200) }),
+            },
+          ],
+        },
+      ]),
+    ]);
+
+    expect(formatted).not.toContain("\n");
+    expect(formatted.length).toBeLessThan(260);
   });
 
   it("clips an oversized message with a marker", () => {

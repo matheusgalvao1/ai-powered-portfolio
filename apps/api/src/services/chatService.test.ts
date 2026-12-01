@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PDFDocument } from "pdf-lib";
-import type { ChatStreamEvent } from "@portfolio/shared";
+import type { ChatStreamEvent, TurnRecord } from "@portfolio/shared";
 import { MAX_PDF_PAGES } from "@portfolio/shared";
 import { createSessionStore } from "../sessionStore.js";
 import { createMemoryBudgetLedger, createSqlBudgetLedger } from "../budget.js";
@@ -33,12 +33,23 @@ type Harness = {
   ledgerHasHeadroom: ReturnType<typeof vi.fn>;
 };
 
+type RecordingContext = {
+  record?: (records: TurnRecord[]) => Promise<void>;
+};
+
+// `recorded` is what the agent loop would report step by step while it runs.
 function makeService(
   agentState: AgentState = completeState(),
   supportsPdfInput = true,
+  recorded: TurnRecord[][] = [],
 ): Harness {
   const events: ChatStreamEvent[] = [];
-  const agentRun = vi.fn(async () => agentState);
+  const agentRun = vi.fn(async (_message: string, context: RecordingContext) => {
+    for (const batch of recorded) {
+      await context.record?.(batch);
+    }
+    return agentState;
+  });
   const ledgerHasHeadroom = vi.fn(async () => true);
 
   const store = createSessionStore({ dbPath: ":memory:" });
@@ -85,14 +96,29 @@ describe("createChatService", () => {
     ]);
   });
 
-  it("persists every assistant message in order", async () => {
+  const SEARCH_STEP: TurnRecord[] = [
+    {
+      role: "assistant",
+      content: "Let me check that.",
+      toolCalls: [
+        { id: "call_1", name: "search_content", arguments: '{"query":"api"}' },
+      ],
+    },
+    {
+      role: "tool",
+      toolCallId: "call_1",
+      name: "search_content",
+      content: '{"results":[]}',
+    },
+  ];
+
+  it("stores each model step in order, tool calls and results included", async () => {
     const state = completeState();
     state.answer = "Final answer.";
-    state.assistantMessages = [
-      { id: "m1", content: "Let me check that.", final: false },
-      { id: "m2", content: "Final answer.", final: true },
-    ];
-    const harness = makeService(state);
+    const harness = makeService(state, true, [
+      SEARCH_STEP,
+      [{ role: "assistant", content: "Final answer." }],
+    ]);
 
     await harness.service.streamChat(
       { message: "hi", clientKey: "1.1.1.1", sessionId: UUID },
@@ -101,8 +127,118 @@ describe("createChatService", () => {
 
     expect((await harness.store.loadModelContext(UUID)).rows).toEqual([
       { seq: 1, role: "user", content: "hi" },
-      { seq: 2, role: "assistant", content: "Let me check that." },
-      { seq: 3, role: "assistant", content: "Final answer." },
+      {
+        seq: 2,
+        role: "assistant",
+        content: "Let me check that.",
+        toolCalls: [
+          { id: "call_1", name: "search_content", arguments: '{"query":"api"}' },
+        ],
+      },
+      {
+        seq: 3,
+        role: "tool",
+        content: '{"results":[]}',
+        toolCallId: "call_1",
+        toolName: "search_content",
+      },
+      { seq: 4, role: "assistant", content: "Final answer." },
+    ]);
+  });
+
+  it("replays a stored tool exchange to the agent on the next turn", async () => {
+    const harness = makeService(completeState(), true, [
+      SEARCH_STEP,
+      [{ role: "assistant", content: "Final answer." }],
+    ]);
+    await harness.service.streamChat(
+      { message: "hi", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    await harness.service.streamChat(
+      { message: "and then?", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    const sent = harness.agentRun.mock.calls[1]?.[1] as { messages: unknown[] };
+    expect(sent.messages.slice(0, 4)).toEqual([
+      { role: "user", content: "hi" },
+      SEARCH_STEP[0],
+      SEARCH_STEP[1],
+      { role: "assistant", content: "Final answer." },
+    ]);
+  });
+
+  it("leaves a tool result without its call out of the request", async () => {
+    const harness = makeService();
+    await harness.store.appendMessages(UUID, [
+      { role: "user", content: "earlier question" },
+      { role: "tool", toolCallId: "call_lost", name: "read_content", content: "{}" },
+      { role: "assistant", content: "earlier answer" },
+    ]);
+
+    await harness.service.streamChat(
+      { message: "follow-up", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    const sent = harness.agentRun.mock.calls[0]?.[1] as { messages: unknown[] };
+    expect(sent.messages).toEqual([
+      { role: "user", content: "earlier question" },
+      { role: "assistant", content: "earlier answer" },
+    ]);
+  });
+
+  it("keeps the steps that finished when the turn fails afterwards", async () => {
+    const state = completeState();
+    state.status = "max_steps";
+    const harness = makeService(state, true, [SEARCH_STEP]);
+
+    await harness.service.streamChat(
+      { message: "hi", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    expect(
+      (await harness.store.loadModelContext(UUID)).rows.map((row) => [
+        row.role,
+        row.content,
+      ]),
+    ).toEqual([
+      ["user", "hi"],
+      ["assistant", "Let me check that."],
+      ["tool", '{"results":[]}'],
+      ["assistant", FAILED_MARKER],
+    ]);
+  });
+
+  it("keeps the steps that finished when the visitor stops the turn", async () => {
+    const harness = makeService();
+    harness.agentRun.mockImplementation(
+      async (_message: string, context: RecordingContext) => {
+        await context.record?.(SEARCH_STEP);
+        const error = new Error("aborted");
+        error.name = "AbortError";
+        throw error;
+      },
+    );
+
+    await harness.service.streamChat(
+      { message: "hi", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    expect(
+      (await harness.store.loadModelContext(UUID)).rows.map((row) => [
+        row.role,
+        row.content,
+      ]),
+    ).toEqual([
+      ["user", "hi"],
+      ["assistant", "Let me check that."],
+      ["tool", '{"results":[]}'],
+      ["assistant", INTERRUPTED_MARKER],
     ]);
   });
 
