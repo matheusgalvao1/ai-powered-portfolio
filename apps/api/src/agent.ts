@@ -44,8 +44,10 @@ export type PortfolioAgentContext = {
 
 export type PortfolioAgent = {
   supportsPdfInput: boolean;
+  // `message` is null when the visitor's whole reply was picking an option of
+  // a question; the history in `context` then ends with that answer.
   run(
-    message: string,
+    message: string | null,
     context: PortfolioAgentContext,
     attachments: UserAttachment[],
     emit: EmitFn,

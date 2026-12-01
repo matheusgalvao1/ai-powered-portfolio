@@ -118,7 +118,7 @@ describe("Turn", () => {
     expect(html).not.toContain("disabled");
   });
 
-  it("shows a typed answer recorded under Other", () => {
+  it("marks the Other row when the visitor answered in their own words", () => {
     const turn = groupTurns([
       {
         id: "u1",
@@ -137,8 +137,8 @@ describe("Turn", () => {
         status: "done",
         question: {
           options: ["Portfolio", "Tooling"],
-          selected: "A different role",
           answered: true,
+          other: true,
         },
       },
     ])[0]!;
@@ -154,7 +154,12 @@ describe("Turn", () => {
       />,
     );
 
-    expect(html).toContain("You answered: A different role");
+    // The reply itself is the user message after the card, so the card only
+    // shows which row was used.
+    expect(html).toMatch(
+      /class="question-option selected"[^>]*aria-pressed="true"[^>]*>.*Other \(type on the chat\)/s,
+    );
+    expect(html).not.toContain("Answered in your next message.");
     expect(html).toContain("disabled");
   });
 

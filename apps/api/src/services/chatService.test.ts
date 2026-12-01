@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import type { ChatStreamEvent, TurnRecord } from "@portfolio/shared";
-import { MAX_PDF_PAGES } from "@portfolio/shared";
+import { MAX_PDF_PAGES, OTHER_ANSWER_RESULT } from "@portfolio/shared";
 import { createSessionStore } from "../sessionStore.js";
 import { createMemoryBudgetLedger, createSqlBudgetLedger } from "../budget.js";
 import { createChatService } from "./chatService.js";
@@ -242,15 +242,46 @@ describe("createChatService", () => {
     ]);
   });
 
-  it("persists a clarifying question exactly once", async () => {
+  const ASK_CALL = {
+    id: "call_q",
+    name: "ask_user",
+    arguments: JSON.stringify({
+      question: "Which project?",
+      options: ["Portfolio", "Tooling"],
+    }),
+  };
+  const QUESTION_STEP: TurnRecord[] = [
+    { role: "assistant", content: "", toolCalls: [ASK_CALL] },
+  ];
+
+  function questionState(): AgentState {
     const state = completeState();
     state.answer = "Which project?";
     state.assistantMessages = [];
     state.question = {
       question: "Which project?",
       options: ["Portfolio", "Tooling"],
+      toolCallId: "call_q",
     };
-    const harness = makeService(state);
+    return state;
+  }
+
+  // A conversation where the assistant has just asked "Which project?".
+  async function askedQuestion(): Promise<Harness> {
+    const harness = makeService();
+    await harness.store.appendMessage(UUID, "user", "Tell me about his work");
+    await harness.store.appendMessages(UUID, QUESTION_STEP);
+    return harness;
+  }
+
+  const rolesAndContent = async (harness: Harness) =>
+    (await harness.store.loadModelContext(UUID)).rows.map((row) => [
+      row.role,
+      row.content,
+    ]);
+
+  it("stores a clarifying question once, as an open call and not as text", async () => {
+    const harness = makeService(questionState(), true, [QUESTION_STEP]);
 
     await harness.service.streamChat(
       { message: "hi", clientKey: "1.1.1.1", sessionId: UUID },
@@ -259,9 +290,164 @@ describe("createChatService", () => {
 
     expect((await harness.store.loadModelContext(UUID)).rows).toEqual([
       { seq: 1, role: "user", content: "hi" },
-      { seq: 2, role: "assistant", content: "Which project?" },
+      { seq: 2, role: "assistant", content: "", toolCalls: [ASK_CALL] },
     ]);
     expect(harness.events).toContainEqual({ type: "complete" });
+  });
+
+  it("stores a picked option as the result of the question, with no user message", async () => {
+    const harness = await askedQuestion();
+
+    await harness.service.streamChat(
+      { message: "Tooling", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    expect((await harness.store.loadModelContext(UUID)).rows).toEqual([
+      { seq: 1, role: "user", content: "Tell me about his work" },
+      { seq: 2, role: "assistant", content: "", toolCalls: [ASK_CALL] },
+      {
+        seq: 3,
+        role: "tool",
+        content: "Tooling",
+        toolCallId: "call_q",
+        toolName: "ask_user",
+      },
+      { seq: 4, role: "assistant", content: "ok" },
+    ]);
+
+    // The model gets no new user message: its history ends on the answer.
+    const [sentMessage, sent] = harness.agentRun.mock.calls[0] as unknown as [
+      string | null,
+      { messages: unknown[] },
+    ];
+    expect(sentMessage).toBeNull();
+    expect(sent.messages).toEqual([
+      { role: "user", content: "Tell me about his work" },
+      { role: "assistant", content: "", toolCalls: [ASK_CALL] },
+      { role: "tool", toolCallId: "call_q", name: "ask_user", content: "Tooling" },
+    ]);
+  });
+
+  it("reads a typed letter as the option it stands for", async () => {
+    const harness = await askedQuestion();
+
+    await harness.service.streamChat(
+      { message: "b", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    expect((await rolesAndContent(harness))[2]).toEqual(["tool", "Tooling"]);
+    expect(harness.agentRun.mock.calls[0]?.[0]).toBeNull();
+  });
+
+  it("closes the question and keeps a reply in the visitor's own words as a message", async () => {
+    const harness = await askedQuestion();
+
+    await harness.service.streamChat(
+      { message: "Show me his CV instead", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    expect(await rolesAndContent(harness)).toEqual([
+      ["user", "Tell me about his work"],
+      ["assistant", ""],
+      ["tool", OTHER_ANSWER_RESULT],
+      ["user", "Show me his CV instead"],
+      ["assistant", "ok"],
+    ]);
+
+    const [sentMessage, sent] = harness.agentRun.mock.calls[0] as unknown as [
+      string | null,
+      { messages: Array<{ role: string }> },
+    ];
+    expect(sentMessage).toBe("Show me his CV instead");
+    // The note closes the question in the history; the agent adds the
+    // message itself, so it is not in the history twice.
+    expect(sent.messages.map((entry) => entry.role)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+    ]);
+  });
+
+  it("keeps a reply with an attachment as a message even when it names an option", async () => {
+    const harness = await askedQuestion();
+
+    await harness.service.streamChat(
+      {
+        message: "Tooling",
+        clientKey: "1.1.1.1",
+        sessionId: UUID,
+        attachments: [
+          {
+            id: "a1",
+            name: "notes.txt",
+            mimeType: "text/plain",
+            data: Buffer.from("notes").toString("base64"),
+          },
+        ],
+      },
+      emit(harness.events),
+    );
+
+    expect((await rolesAndContent(harness)).slice(2, 4)).toEqual([
+      ["tool", OTHER_ANSWER_RESULT],
+      ["user", "Tooling\n\n[Attached files: notes.txt (text/plain)]"],
+    ]);
+    expect(harness.agentRun.mock.calls[0]?.[0]).toBe("Tooling");
+  });
+
+  it("stores a plain message when another request answered the question first", async () => {
+    const harness = await askedQuestion();
+    const realAppend = harness.store.appendMessages.bind(harness.store);
+    let raced = false;
+    harness.store.appendMessages = async (sessionId, messages) => {
+      if (!raced) {
+        // Another tab answers between this request's read and its write.
+        raced = true;
+        await realAppend(sessionId, [
+          { role: "tool", toolCallId: "call_q", name: "ask_user", content: "Portfolio" },
+          { role: "assistant", content: "Portfolio it is." },
+        ]);
+      }
+      return realAppend(sessionId, messages);
+    };
+
+    await harness.service.streamChat(
+      { message: "Tooling", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    expect(await rolesAndContent(harness)).toEqual([
+      ["user", "Tell me about his work"],
+      ["assistant", ""],
+      ["tool", "Portfolio"],
+      ["assistant", "Portfolio it is."],
+      ["user", "Tooling"],
+      ["assistant", "ok"],
+    ]);
+    expect(harness.agentRun.mock.calls[0]?.[0]).toBe("Tooling");
+  });
+
+  it("marks a stopped turn after an answered question", async () => {
+    const harness = await askedQuestion();
+    harness.agentRun.mockImplementation(async () => {
+      const error = new Error("aborted");
+      error.name = "AbortError";
+      throw error;
+    });
+
+    const outcome = await harness.service.streamChat(
+      { message: "A", clientKey: "1.1.1.1", sessionId: UUID },
+      emit(harness.events),
+    );
+
+    expect(outcome).toEqual({ turnStored: true });
+    expect((await rolesAndContent(harness)).slice(2)).toEqual([
+      ["tool", "Portfolio"],
+      ["assistant", INTERRUPTED_MARKER],
+    ]);
   });
 
   it("feeds prior stored history to the agent", async () => {

@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import { UUID_PATTERN, type ConversationMessage } from "@portfolio/shared";
 import {
+  DuplicateToolResultError,
   dropPartialLeadingTurn,
   toModelContextRow,
   toStoredColumns,
@@ -124,6 +125,25 @@ export function createPostgresSessionStore({
 
     const timestamp = now().toISOString();
     const columns = messages.map(toStoredColumns);
+    try {
+      await runInsert(sessionId, timestamp, columns);
+    } catch (error) {
+      const violation = error as { code?: string; constraint?: string };
+      if (
+        violation.code === "23505" &&
+        violation.constraint === "idx_messages_tool_result"
+      ) {
+        throw new DuplicateToolResultError();
+      }
+      throw error;
+    }
+  }
+
+  async function runInsert(
+    sessionId: string,
+    timestamp: string,
+    columns: ReturnType<typeof toStoredColumns>[],
+  ): Promise<void> {
     await pool.query(
       `WITH allocated AS (
          INSERT INTO sessions (id, created_at, updated_at, next_message_seq)
@@ -143,7 +163,7 @@ export function createPostgresSessionStore({
       [
         sessionId,
         timestamp,
-        messages.length,
+        columns.length,
         columns.map((column) => column.role),
         columns.map((column) => column.content),
         columns.map((column) => column.toolCalls),

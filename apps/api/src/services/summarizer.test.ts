@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { OTHER_ANSWER_RESULT } from "@portfolio/shared";
 import type { Turn } from "../context/turns.js";
 import {
   buildSummaryInput,
@@ -91,6 +92,55 @@ describe("formatTurns", () => {
     ).toBe(
       '[Tool call: notify_owner {"note":"hello"}]\n[Tool result: notify_owner {"notified":true}]',
     );
+  });
+
+  it("writes a question and its answer as dialogue", () => {
+    const ask = {
+      id: "q1",
+      name: "ask_user",
+      arguments: JSON.stringify({
+        question: "Which project?",
+        options: ["Portfolio", "Tooling"],
+      }),
+    };
+
+    expect(
+      formatTurns([
+        turn([
+          { seq: 1, role: "user", content: "Tell me about his work" },
+          { seq: 2, role: "assistant", content: "One question.", toolCalls: [ask] },
+        ]),
+        turn([
+          { seq: 3, role: "tool", content: "Tooling", toolCallId: "q1", toolName: "ask_user" },
+          { seq: 4, role: "assistant", content: "Here is the tooling work." },
+        ]),
+      ]),
+    ).toBe(
+      [
+        "User: Tell me about his work",
+        "Assistant: One question.",
+        "Assistant asked: Which project? (options: Portfolio | Tooling)",
+        "User chose: Tooling",
+        "Assistant: Here is the tooling work.",
+      ].join("\n"),
+    );
+  });
+
+  it("leaves out the own-words note, since the message follows it", () => {
+    expect(
+      formatTurns([
+        turn([
+          {
+            seq: 1,
+            role: "tool",
+            content: OTHER_ANSWER_RESULT,
+            toolCallId: "q1",
+            toolName: "ask_user",
+          },
+          { seq: 2, role: "user", content: "Show me his CV" },
+        ]),
+      ]),
+    ).toBe("User: Show me his CV");
   });
 
   it("clips long tool arguments to one short line", () => {

@@ -2,8 +2,9 @@ import { z } from "zod";
 import type { ToolContext, ToolDefinition, ToolModule } from "./types.js";
 
 // A question is terminal: the loop stops and the client renders the options.
-// The visitor's selection comes back as their next message, so no answer flows
-// back into this turn.
+// The call is stored without a result. The visitor's reply to the next request
+// becomes that result, so the model reads its own question, the options it
+// offered and the answer as one tool exchange.
 export type QuestionRequest = {
   question: string;
   options: string[];
@@ -11,6 +12,8 @@ export type QuestionRequest = {
 
 const MAX_QUESTION_LENGTH = 300;
 const MAX_OPTION_LENGTH = 80;
+
+export const ASK_USER_TOOL_NAME = "ask_user";
 
 const inputSchema = z.object({
   question: z
@@ -31,13 +34,13 @@ const inputSchema = z.object({
 });
 
 const definition: ToolDefinition = {
-  name: "ask_user",
+  name: ASK_USER_TOOL_NAME,
   description:
     "Ask the visitor a clarifying question with two to four short options. Use it " +
     "only when the answer changes what you would say and the visitor can choose " +
     "from those options. The interface always offers an Other row that focuses " +
     "the chat composer, so do not add one yourself. Calling it ends your turn; " +
-    "the visitor's selection arrives as their next message.",
+    "the visitor's answer comes back as the result of this call.",
   uiLabel: "Asking a question",
   // The notification confirmation is the one exception to "questions only
   // for ambiguity", so it is mentioned only when that tool exists.
@@ -49,8 +52,11 @@ const definition: ToolDefinition = {
       ? "; the only other allowed use is the notification confirmation below"
       : "") +
     ". Ask one question; do not use it for small talk or anything the knowledge " +
-    "base already answers. Calling it ends your turn, and the visitor's choice " +
-    "arrives as their next message.\n\n",
+    "base already answers. Calling it ends your turn. The visitor's answer comes " +
+    "back as the result of the call: the option they picked, or a note that they " +
+    "answered in their own words, followed by their message. An answer in their " +
+    "own words is a normal reply, not an error, so respond to what they " +
+    "wrote.\n\n",
   order: 50,
   inputSchema,
   terminal: "question",

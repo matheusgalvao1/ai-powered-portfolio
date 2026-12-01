@@ -1,4 +1,4 @@
-import type { ChatStreamEvent } from "@portfolio/shared";
+import { resolveQuestionReply, type ChatStreamEvent } from "@portfolio/shared";
 
 // Attachments keep their dataUrl only for the live session so previews render;
 // persistence strips it to stay within the localStorage quota.
@@ -21,11 +21,14 @@ export type UiMessageKind =
 export type UiMessageStatus = "pending" | "streaming" | "done" | "error";
 
 // A clarifying question rendered as options. `answered` is set when the next
-// turn starts, whether the visitor clicked an option or typed a reply.
+// turn starts. `selected` is the option the visitor picked, by clicking it or
+// by typing its text or letter; `other` means they answered in their own
+// words instead, and that reply is the user message that follows.
 export type UiQuestion = {
   options: string[];
   selected?: string;
   answered?: boolean;
+  other?: boolean;
 };
 
 export type UiMessage = {
@@ -321,7 +324,8 @@ export function applyQuestion(
 }
 
 // The visitor picked an option: keep the card in the transcript with the
-// choice visible, and let sendMessage append their answer as a user message.
+// choice visible. The card is the record of the answer; no user message is
+// added for it.
 export function selectQuestionOption(
   messages: UiMessage[],
   messageId: string,
@@ -337,16 +341,74 @@ export function selectQuestionOption(
   );
 }
 
-// Typing a reply answers an open question just as well as clicking. Any later
-// user message closes the cards still waiting, so they cannot be clicked after
-// the conversation has moved on.
+// A reply in the visitor's own words answers an open question too. It closes
+// every card still waiting, marked as answered through the Other row, so none
+// can be clicked after the conversation has moved on.
 export function answerPendingQuestions(messages: UiMessage[]): UiMessage[] {
   return messages.map((message) =>
     message.kind === "question" &&
     message.question &&
     !message.question.answered
-      ? { ...message, question: { ...message.question, answered: true } }
+      ? {
+          ...message,
+          question: { ...message.question, answered: true, other: true },
+        }
       : message,
+  );
+}
+
+export type VisitorReply = {
+  // What is sent to the server: the picked option's text, or the reply as
+  // typed.
+  outgoing: string;
+  // Set when the reply only picked an option. The card shows the choice, and
+  // the server stores it as the answer to the question rather than as a
+  // message, so there is no bubble for it.
+  picked: { messageId: string; option: string } | null;
+};
+
+// Reads what the visitor sent against the question card waiting for an
+// answer, with the same rules the server applies: the text of an option or
+// its letter picks that option; anything else, and anything with attachments,
+// is a reply in their own words.
+export function readVisitorReply(
+  messages: UiMessage[],
+  text: string,
+  hasAttachments: boolean,
+): VisitorReply {
+  const open = messages.findLast(
+    (message) =>
+      message.kind === "question" &&
+      message.question !== undefined &&
+      !message.question.answered,
+  );
+  const reply =
+    open?.question && !hasAttachments
+      ? resolveQuestionReply(open.question.options, text)
+      : null;
+
+  return open && reply?.kind === "option"
+    ? {
+        outgoing: reply.option,
+        picked: { messageId: open.id, option: reply.option },
+      }
+    : { outgoing: text, picked: null };
+}
+
+// Marks the cards for a reply: the picked option on its card, and every other
+// card still waiting closed through its Other row.
+export function applyVisitorReply(
+  messages: UiMessage[],
+  reply: VisitorReply,
+): UiMessage[] {
+  return answerPendingQuestions(
+    reply.picked
+      ? selectQuestionOption(
+          messages,
+          reply.picked.messageId,
+          reply.picked.option,
+        )
+      : messages,
   );
 }
 

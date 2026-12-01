@@ -85,6 +85,7 @@ function asQuestion(value: unknown): UiQuestion | undefined {
     options,
     ...(typeof value.selected === "string" ? { selected: value.selected } : {}),
     ...(value.answered === true ? { answered: true } : {}),
+    ...(value.other === true ? { other: true } : {}),
   };
 }
 

@@ -500,13 +500,16 @@ describe("runAgentLoop", () => {
     expect(state.question).toEqual({
       question: "Which project?",
       options: ["Portfolio", "Tooling"],
+      toolCallId: "call_q",
     });
     expect(events.some((event) => event.type === "tool")).toBe(false);
-    expect(events.find((event) => event.type === "question")).toMatchObject({
+    expect(events.find((event) => event.type === "question")).toEqual({
+      type: "question",
+      questionId: "call_q",
       question: "Which project?",
       options: ["Portfolio", "Tooling"],
     });
-    // No second model call: the visitor's choice arrives as the next message.
+    // No second model call: the visitor's reply closes the call next request.
     expect(calls).toHaveLength(1);
     expect(state.messages.some((message) => message.role === "tool")).toBe(false);
   });
@@ -608,7 +611,7 @@ describe("runAgentLoop", () => {
     expect(batches).toEqual([]);
   });
 
-  it("reports only the calls that ran when a question ends the turn", async () => {
+  it("reports a question as an open call, after the calls that ran before it", async () => {
     const batches: TurnRecord[][] = [];
     const registry: ToolRegistry = {
       ...fakeRegistry(async (name) =>
@@ -634,13 +637,21 @@ describe("runAgentLoop", () => {
 
     const state = await runAgentLoop(createInitialState("Q?", []), deps, () => {});
 
-    expect(state.question).toEqual({ question: "Which?", options: ["A", "B"] });
+    expect(state.question).toEqual({
+      question: "Which?",
+      options: ["A", "B"],
+      toolCallId: "q1",
+    });
+    // t2 came after the question and never ran, so it is not recorded.
     expect(batches).toEqual([
       [
         {
           role: "assistant",
           content: "One question.",
-          toolCalls: [{ id: "t1", name: "test_tool", arguments: "{}" }],
+          toolCalls: [
+            { id: "t1", name: "test_tool", arguments: "{}" },
+            { id: "q1", name: "ask_user", arguments: "{}" },
+          ],
         },
         {
           role: "tool",
@@ -707,6 +718,28 @@ describe("runAgentLoop", () => {
       tool_calls: [{ id: "c1" }],
     });
     expect(state.messages[1]).toMatchObject({ role: "tool", tool_call_id: "c1" });
+  });
+});
+
+describe("createInitialState without a new message", () => {
+  it("ends on the stored answer when the visitor only picked an option", () => {
+    const state = createInitialState(null, [
+      { role: "user", content: "Tell me about his work" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "q1", name: "ask_user", arguments: "{}" }],
+      },
+      { role: "tool", toolCallId: "q1", name: "ask_user", content: "Tooling" },
+    ]);
+
+    expect(state.messages).toHaveLength(3);
+    expect(state.messages.at(-1)).toEqual({
+      role: "tool",
+      tool_call_id: "q1",
+      name: "ask_user",
+      content: "Tooling",
+    });
   });
 });
 

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { createSessionStore } from "./sessionStore.js";
+import { createSessionStore, DuplicateToolResultError } from "./sessionStore.js";
 
 const UUID = "7c9e6679-742f-40de-944b-e07fc1f90ae7";
 const OTHER_UUID = "3f2a1c9b-8d4e-4b7a-9c1d-2e5f6a7b8c9d";
@@ -344,7 +344,7 @@ describe("createSessionStore", () => {
         { role: "user", content: "must not be stored" },
         { role: "tool", toolCallId: "call_a", name: "read_content", content: "again" },
       ]),
-    ).rejects.toThrow();
+    ).rejects.toBeInstanceOf(DuplicateToolResultError);
 
     expect((await store.loadModelContext(UUID)).rows.map((row) => row.seq)).toEqual([
       1, 2, 3,

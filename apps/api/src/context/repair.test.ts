@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ConversationMessage } from "@portfolio/shared";
+import { OTHER_ANSWER_RESULT, type ConversationMessage } from "@portfolio/shared";
 import { repairHistory } from "./repair.js";
 
 const call = (id: string, name = "search_content") => ({
@@ -115,6 +115,66 @@ describe("repairHistory", () => {
       { role: "assistant", content: "", toolCalls: [call("a")] },
       result("a"),
       { role: "assistant", content: "answer" },
+    ]);
+  });
+
+  it("turns the answer to a question that was cut away into a user message", () => {
+    const repaired = repairHistory([
+      { role: "tool", toolCallId: "q1", name: "ask_user", content: "Tooling" },
+      { role: "assistant", content: "Here is the tooling work." },
+    ]);
+
+    expect(repaired).toEqual({
+      messages: [
+        { role: "user", content: "Tooling" },
+        { role: "assistant", content: "Here is the tooling work." },
+      ],
+      removed: 0,
+    });
+  });
+
+  it("drops the own-words note when its question was cut away", () => {
+    const repaired = repairHistory([
+      { role: "tool", toolCallId: "q1", name: "ask_user", content: OTHER_ANSWER_RESULT },
+      { role: "user", content: "Actually, show me his CV" },
+      { role: "assistant", content: "Sure." },
+    ]);
+
+    expect(repaired).toEqual({
+      messages: [
+        { role: "user", content: "Actually, show me his CV" },
+        { role: "assistant", content: "Sure." },
+      ],
+      removed: 0,
+    });
+  });
+
+  it("keeps a question together with its answer and the calls beside it", () => {
+    const history: ConversationMessage[] = [
+      { role: "user", content: "question" },
+      {
+        role: "assistant",
+        content: "One question.",
+        toolCalls: [call("a"), call("q1", "ask_user")],
+      },
+      result("a"),
+      { role: "tool", toolCallId: "q1", name: "ask_user", content: "Tooling" },
+      { role: "assistant", content: "answer" },
+    ];
+
+    expect(repairHistory(history)).toEqual({ messages: history, removed: 0 });
+  });
+
+  it("removes a question nobody answered once the conversation moved on", () => {
+    const repaired = repairHistory([
+      { role: "user", content: "question" },
+      { role: "assistant", content: "", toolCalls: [call("q1", "ask_user")] },
+      { role: "user", content: "something else" },
+    ]);
+
+    expect(repaired.messages).toEqual([
+      { role: "user", content: "question" },
+      { role: "user", content: "something else" },
     ]);
   });
 });

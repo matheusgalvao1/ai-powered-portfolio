@@ -7,17 +7,17 @@ import {
 } from "@portfolio/shared";
 import { API_BASE_URL, API_KEY } from "../lib/apiConfig.js";
 import {
-  answerPendingQuestions,
   appendToken,
   applyMessageEnd,
   applyQuestion,
   applyThinking,
   applyTool,
+  applyVisitorReply,
   completeTurn,
   failTurn,
   interruptTurn,
   pendingAssistantMessage,
-  selectQuestionOption,
+  readVisitorReply,
   trimIncompleteTurn,
   welcomeMessage,
   welcomeQuestionMessage,
@@ -71,6 +71,9 @@ export function useChat() {
   const [messages, setMessages] = useState<UiMessage[]>(() =>
     restored ? restored.messages : [welcomeMessage()],
   );
+  // The latest messages, readable from callbacks without re-creating them.
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const [welcomeVersion, setWelcomeVersion] = useState(restored ? 1 : 0);
   const [isSending, setIsSending] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -193,16 +196,23 @@ export function useChat() {
         return;
       }
 
-      // A typed reply answers an open question card just like a click, so the
-      // card stops accepting options as soon as the conversation moves on.
-      setMessages(answerPendingQuestions);
+      // With a question card waiting, the reply is its answer. Picking an
+      // option (a click, its text or its letter) marks the card and sends the
+      // option; the card is then the record of the answer, so no bubble is
+      // added. Anything else closes the card and is an ordinary message.
+      const reply = readVisitorReply(
+        messagesRef.current,
+        text,
+        attachments.length > 0,
+      );
+      const outgoing = reply.outgoing;
 
-      // A conversation is born on its first user message; that message
+      // A conversation is born on the first thing the visitor sends; that
       // becomes its title in the sidebar index and a fresh session id is
       // minted for the server-side transcript.
       let meta = activeMetaRef.current;
       if (!meta) {
-        meta = { id: crypto.randomUUID(), title: titleFromMessage(text) };
+        meta = { id: crypto.randomUUID(), title: titleFromMessage(outgoing) };
         sessionIdRef.current = crypto.randomUUID();
         activeMetaRef.current = meta;
         setActiveMeta(meta);
@@ -226,8 +236,8 @@ export function useChat() {
       };
 
       setMessages((prev) => [
-        ...prev,
-        userMessage,
+        ...applyVisitorReply(prev, reply),
+        ...(reply.picked ? [] : [userMessage]),
         pendingAssistantMessage(turnId),
       ]);
       setIsSending(true);
@@ -387,7 +397,7 @@ export function useChat() {
         }
 
         const body = ChatRequestSchema.parse({
-          message: text,
+          message: outgoing,
           sessionId: sessionIdRef.current,
           attachments,
         });
@@ -517,14 +527,11 @@ export function useChat() {
     [],
   );
 
+  // Sending an option's text picks it: sendMessage reads it against the open
+  // card exactly as it would a typed reply. Only the open card is clickable,
+  // so the card's id is not needed to find it.
   const answerQuestion = useCallback(
-    (messageId: string, option: string) => {
-      if (busyRef.current) {
-        return;
-      }
-      setMessages((prev) => selectQuestionOption(prev, messageId, option));
-      // The choice is a normal user turn: the server has the question in its
-      // history, so the model reads the reply in context.
+    (_messageId: string, option: string) => {
       void sendMessage(option);
     },
     [sendMessage],

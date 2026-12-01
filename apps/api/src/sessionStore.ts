@@ -33,7 +33,9 @@ export type SessionStore = {
   ): Promise<void>;
   // Several rows in one atomic write, in order. Used for a model step: the
   // assistant row and the results of its tool calls land together or not at
-  // all, so the transcript never holds a call without its result.
+  // all, so the transcript never holds a call without its result. Rejects with
+  // DuplicateToolResultError, writing nothing, when a tool row answers a call
+  // that already has a result.
   appendMessages(
     sessionId: string,
     messages: readonly ConversationMessage[],
@@ -72,6 +74,16 @@ export type SessionStore = {
   usageTokensSince(clientKey: string | null, sinceIso: string): Promise<number>;
   close(): Promise<void>;
 };
+
+// Thrown by appendMessages when a row would be a second result for a tool
+// call that already has one. Nothing from that write is stored. It is how two
+// requests answering the same question are told apart: the first wins.
+export class DuplicateToolResultError extends Error {
+  constructor() {
+    super("That tool call already has a result");
+    this.name = "DuplicateToolResultError";
+  }
+}
 
 export type ModelContextRow = {
   seq: number;
@@ -518,6 +530,13 @@ export function createSessionStore({
       db.exec("COMMIT");
     } catch (error) {
       db.exec("ROLLBACK");
+      if (
+        error instanceof Error &&
+        /UNIQUE constraint failed/i.test(error.message) &&
+        /tool_call_id/.test(error.message)
+      ) {
+        throw new DuplicateToolResultError();
+      }
       throw error;
     }
   }
