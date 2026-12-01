@@ -9,7 +9,6 @@ import { Turn } from "./Turn.js";
 import { Composer } from "./Composer.js";
 import { Sidebar } from "./Sidebar.js";
 import { SocialLinks } from "./SocialLinks.js";
-import { ThemeToggle } from "./ThemeToggle.js";
 
 // Within this distance of the bottom the user counts as "following" the
 // stream; an exact 0 is unreliable because content grows between scroll
@@ -269,7 +268,6 @@ export function ChatPanel() {
         </svg>
         {sidebarOpen ? <span>New chat</span> : null}
       </button>
-      <ThemeToggle className={`sidebar-theme${sidebarOpen ? " open" : ""}`} />
       {sidebarOpen && isCompact ? (
         <div
           className="sidebar-backdrop"

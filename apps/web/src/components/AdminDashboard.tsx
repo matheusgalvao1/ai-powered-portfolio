@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { API_BASE_URL } from "../lib/apiConfig.js";
-import { ThemeToggle } from "./ThemeToggle.js";
 
 type DashboardRange = "7d" | "30d" | "all";
 
@@ -189,7 +188,6 @@ export function AdminDashboard() {
           >
             Refresh
           </button>
-          <ThemeToggle className="admin-theme" />
         </div>
       </header>
 
