@@ -60,7 +60,7 @@ Responds as `text/event-stream` (SSE), one JSON object per `data:` frame:
 { type: "error"; code: string; message: string }
 ```
 
-Each model call that produces text gets its own `messageId`; `message_end` closes it and says whether it was the final answer. The API persists each non-empty assistant text message as its own row so the live UI, admin transcript, and next-turn model history agree.
+Each model call that produces text gets its own `messageId`; `message_end` closes it and says whether it was the final answer. The API persists each model response as its own row, with the tool calls it made, and each tool result as a row after it, so the live UI, admin transcript, and next-turn model history agree.
 
 The conversation lives **server-side** in the configured session store: the client only sends its session id, and the server loads the model-facing history (most recent entries, clamped) and appends each turn — including markers when a turn is stopped or fails. Development uses SQLite; production uses Neon Postgres. Aborted requests also abort the upstream model call.
 
@@ -86,6 +86,12 @@ src/
   middleware/cloudflareAccess.ts  Verifies Cloudflare Access JWTs for admin reads
   services/chatService.ts   Session/request ids, running the agent, recording the
                              turn, complete/error events — knows nothing about HTTP
+  services/compaction.ts    Folds older turns into the rolling summary after a response
+  services/summarizer.ts    Formats turns for the summarizer and checks its output
+  context/             Pure logic for what the model reads: turn grouping, the
+                        token window, fold planning, the history repair, reading
+                        a reply against an open question, and the opening of a
+                        new conversation
   agent.ts             Composition root for the loop: OpenRouter step + loop deps
   tools.ts             The tool roster: which tools this deployment exposes, and
                        the prompt sections built from the same list
@@ -93,8 +99,8 @@ src/
   sources.ts           Derives citable sources from the knowledge base's ## headings
   prompt.ts            Builds the system prompt from prompts/system.md, the
                        knowledge base, and each registered tool's own guidance
-  sessionStore.ts      SQLite (node:sqlite) adapter for sessions, messages,
-                       tool calls, and usage
+  sessionStore.ts      SQLite (node:sqlite) adapter for sessions, messages
+                       (text, tool calls and tool results), and usage
   postgresStore.ts     Standard PostgreSQL adapter used by production
   migrations/          Versioned PostgreSQL schema migrations
   budget.ts            Daily token budget ledger (SQL-backed; memory variant for tests)

@@ -142,8 +142,8 @@ export const ChatStreamEventSchema = z.discriminatedUnion("type", [
     status: z.enum(["started", "stopped"]),
   }),
   // A clarifying question from the assistant. It ends the turn: the client
-  // renders the options as buttons, and picking one sends it as the visitor's
-  // next message. Options are short labels, not identifiers.
+  // renders the options as buttons, and the visitor's next message answers
+  // it (see resolveQuestionReply). Options are short labels, not identifiers.
   z.object({
     type: z.literal("question"),
     questionId: z.string().min(1),

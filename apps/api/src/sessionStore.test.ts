@@ -617,16 +617,6 @@ describe("createSessionStore", () => {
     await expect(store.loadModelContext("../../evil")).rejects.toThrow();
   });
 
-  it("appends tool calls with per-session ordering", async () => {
-    const { store } = makeStore();
-    await store.appendToolCall(UUID, "example_tool", "{}", '{"ok":true}');
-    await store.appendToolCall(OTHER_UUID, "search_content", "{}", "{}");
-
-    // Ordering is internal; here we just assert no error and independent seq.
-    // Phase 2 wires these into the agent loop and reads them back.
-    expect(await store.usageTokensSince(null, "2026-01-01T00:00:00.000Z")).toBe(0);
-  });
-
   it("records usage and aggregates per day and per client", async () => {
     let current = new Date("2026-10-03T10:00:00Z");
     const { store } = makeStore(() => current);
