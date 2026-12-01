@@ -4,8 +4,6 @@
   --sidebar-collapsed-width: 64px;
   --sidebar-collapsed-offset: 32px;
   --orb-space: calc(64px + 0.75rem);
-  --top-control-size: 36px;
-  --top-control-gap: 0.5rem;
   --new-chat-open-width: 7rem;
 
   color-scheme: dark;
@@ -46,37 +44,39 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f7f7f8;
-  --bg-panel: #ffffff;
-  --bg-input: rgba(0, 0, 0, 0.04);
-  --bg-input-focus: rgba(0, 0, 0, 0.06);
-  --border: rgba(0, 0, 0, 0.1);
-  --border-strong: rgba(0, 0, 0, 0.18);
-  --border-faint: rgba(0, 0, 0, 0.07);
-  --surface-faint: rgba(0, 0, 0, 0.012);
-  --surface-subtle: rgba(0, 0, 0, 0.02);
-  --surface-raised: rgba(0, 0, 0, 0.06);
-  --text: #18181b;
-  --text-muted: #52525b;
-  --text-faint: #6b6b73;
-  --accent: #18181b;
-  --accent-text: #fafafa;
-  --user-bubble-bg: #ececf0;
-  --user-bubble-text: #27272a;
-  --user-bubble-border: rgba(0, 0, 0, 0.06);
-  --backdrop: rgba(0, 0, 0, 0.35);
-  --focus-ring: rgba(0, 0, 0, 0.6);
-  --selected-bar: rgba(0, 0, 0, 0.65);
-  --admin-detail-bg: rgba(0, 0, 0, 0.02);
-  --live-dot: #2f7d4f;
-  --live-glow: rgba(47, 125, 79, 0.25);
-  --divider-muted: #c4c4cc;
-  --error: #dc2626;
-  --error-soft-border: rgba(185, 28, 28, 0.25);
-  --error-soft-bg: rgba(185, 28, 28, 0.05);
-  --error-soft-text: #b91c1c;
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f7f7f8;
+    --bg-panel: #ffffff;
+    --bg-input: rgba(0, 0, 0, 0.04);
+    --bg-input-focus: rgba(0, 0, 0, 0.06);
+    --border: rgba(0, 0, 0, 0.1);
+    --border-strong: rgba(0, 0, 0, 0.18);
+    --border-faint: rgba(0, 0, 0, 0.07);
+    --surface-faint: rgba(0, 0, 0, 0.012);
+    --surface-subtle: rgba(0, 0, 0, 0.02);
+    --surface-raised: rgba(0, 0, 0, 0.06);
+    --text: #18181b;
+    --text-muted: #52525b;
+    --text-faint: #6b6b73;
+    --accent: #18181b;
+    --accent-text: #fafafa;
+    --user-bubble-bg: #ececf0;
+    --user-bubble-text: #27272a;
+    --user-bubble-border: rgba(0, 0, 0, 0.06);
+    --backdrop: rgba(0, 0, 0, 0.35);
+    --focus-ring: rgba(0, 0, 0, 0.6);
+    --selected-bar: rgba(0, 0, 0, 0.65);
+    --admin-detail-bg: rgba(0, 0, 0, 0.02);
+    --live-dot: #2f7d4f;
+    --live-glow: rgba(47, 125, 79, 0.25);
+    --divider-muted: #c4c4cc;
+    --error: #dc2626;
+    --error-soft-border: rgba(185, 28, 28, 0.25);
+    --error-soft-bg: rgba(185, 28, 28, 0.05);
+    --error-soft-text: #b91c1c;
+  }
 }
 
 * {
@@ -100,7 +100,6 @@ body {
 
 .app {
   height: var(--app-height, 100dvh);
-  position: relative;
 }
 
 .sidebar-toggle {
@@ -164,37 +163,6 @@ body {
 .sidebar-new-chat:disabled {
   opacity: 0.35;
   cursor: not-allowed;
-}
-
-.sidebar-theme {
-  position: fixed;
-  top: 6.5rem;
-  left: 1rem;
-  z-index: 3;
-  width: var(--top-control-size);
-  height: var(--top-control-size);
-  display: grid;
-  place-items: center;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition:
-    color 0.15s ease,
-    background 0.15s ease,
-    top 0.15s ease,
-    left 0.15s ease;
-}
-
-.sidebar-theme:hover {
-  color: var(--text);
-  background: var(--bg-input);
-}
-
-.sidebar-theme.open {
-  top: 1rem;
-  left: 1rem;
 }
 
 .sidebar-social {
@@ -376,7 +344,7 @@ body {
 }
 
 .sidebar-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 1;
   background: var(--backdrop);
@@ -1056,18 +1024,6 @@ body {
     padding: 0 0.65rem;
   }
 
-  .sidebar-theme {
-    top: 1rem;
-    left: auto;
-    right: calc(1rem + var(--top-control-size) + var(--top-control-gap));
-  }
-
-  .sidebar-theme.open {
-    top: 1rem;
-    left: auto;
-    right: calc(100% - var(--sidebar-width) + 1rem + var(--new-chat-open-width) + var(--top-control-gap));
-  }
-
   .chat {
     padding-top: 4rem;
     padding-bottom: 0;
@@ -1232,30 +1188,7 @@ body {
   cursor: wait;
 }
 
-.admin-theme {
-  width: 2rem;
-  height: 2rem;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    color 0.15s ease;
-}
-
-.admin-theme:hover {
-  background: var(--bg-input);
-  color: var(--text);
-}
-
 .admin-refresh:focus-visible,
-.admin-theme:focus-visible,
-.sidebar-theme:focus-visible,
 .admin-range button:focus-visible,
 .admin-conversation:focus-visible,
 .admin-back:focus-visible {
