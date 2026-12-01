@@ -386,6 +386,42 @@ describe("createSessionStore", () => {
     ]);
   });
 
+  it("gives the transcript a question's text and options from its call", async () => {
+    const { store } = makeStore();
+    await store.appendMessage(UUID, "user", "Tell me about his work");
+    await store.appendMessages(UUID, [
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          {
+            id: "call_q",
+            name: "ask_user",
+            arguments: JSON.stringify({
+              question: "Which project?",
+              options: ["Portfolio", "Tooling"],
+            }),
+          },
+        ],
+      },
+    ]);
+    await store.appendMessages(UUID, [
+      { role: "tool", toolCallId: "call_q", name: "ask_user", content: "Tooling" },
+    ]);
+
+    const transcript = await store.loadConversation(UUID);
+    expect(transcript?.messages[1]).toMatchObject({
+      role: "assistant",
+      content: "",
+      question: { question: "Which project?", options: ["Portfolio", "Tooling"] },
+    });
+    expect(transcript?.messages[2]).toMatchObject({
+      role: "tool",
+      toolName: "ask_user",
+      content: "Tooling",
+    });
+  });
+
   it("starts a row-bounded context on a user row, not inside a tool exchange", async () => {
     const { store } = makeStore();
     await store.appendMessage(UUID, "user", "q0");

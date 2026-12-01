@@ -6,6 +6,7 @@ import {
   type ConversationMessage,
   type StoredToolCall,
 } from "@portfolio/shared";
+import { ASK_USER_TOOL_NAME } from "@portfolio/tools";
 
 // Server-side session store backed by SQLite (node:sqlite, no dependency).
 // This is the source of truth for what the model sees and for recruiter
@@ -230,10 +231,35 @@ export type StoredConversation = {
     createdAt: string;
     // Assistant rows: names of the tools called in that response.
     toolNames?: string[];
+    // Assistant rows that asked a clarifying question: its text lives in the
+    // call, not in `content`.
+    question?: { question: string; options: string[] };
     // Tool rows: the tool that produced this result.
     toolName?: string;
   }>;
 };
+
+function parseQuestion(
+  call: StoredToolCall,
+): { question: string; options: string[] } | null {
+  try {
+    const input = JSON.parse(call.arguments) as {
+      question?: unknown;
+      options?: unknown;
+    };
+    if (typeof input.question !== "string" || !Array.isArray(input.options)) {
+      return null;
+    }
+    return {
+      question: input.question,
+      options: input.options.filter(
+        (option): option is string => typeof option === "string",
+      ),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function toStoredConversationMessage(row: {
   seq: number | string;
@@ -252,11 +278,17 @@ export function toStoredConversationMessage(row: {
     return { ...base, role: "tool", toolName: row.tool_name ?? "" };
   }
   if (row.role === "assistant") {
-    const toolNames = parseToolCalls(row.tool_calls).map((call) => call.name);
+    const toolCalls = parseToolCalls(row.tool_calls);
+    const toolNames = toolCalls.map((call) => call.name);
+    const question = toolCalls
+      .filter((call) => call.name === ASK_USER_TOOL_NAME)
+      .map(parseQuestion)
+      .find((parsed) => parsed !== null);
     return {
       ...base,
       role: "assistant",
       ...(toolNames.length > 0 ? { toolNames } : {}),
+      ...(question ? { question } : {}),
     };
   }
   return { ...base, role: row.role === "summary" ? "summary" : "user" };

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { OTHER_ANSWER_RESULT } from "@portfolio/shared";
 import { API_BASE_URL } from "../lib/apiConfig.js";
 
 type DashboardRange = "7d" | "30d" | "all";
@@ -30,6 +31,8 @@ type StoredConversation = {
     createdAt: string;
     // Tool rows: the tool that produced this result.
     toolName?: string;
+    // Assistant rows that asked a clarifying question.
+    question?: { question: string; options: string[] };
   }>;
 };
 
@@ -299,13 +302,18 @@ export function AdminDashboard() {
                   <p className="admin-empty">Loading transcript…</p>
                 ) : transcript?.messages
                   // An assistant row that only requested tools has no text;
-                  // the tool rows after it show what it did.
+                  // the tool rows after it show what it did. The note that a
+                  // visitor answered in their own words is followed by their
+                  // message, so it adds nothing.
                   .filter(
                     (message) =>
-                      message.role === "tool" || message.content.trim().length > 0,
+                      message.question !== undefined ||
+                      (message.role === "tool"
+                        ? message.content !== OTHER_ANSWER_RESULT
+                        : message.content.trim().length > 0),
                   )
                   .map((message) =>
-                    message.role === "tool" ? (
+                    message.role === "tool" && message.toolName !== "ask_user" ? (
                       // Collapsed: a result can be a whole knowledge-base section.
                       <details className="admin-message tool" key={message.seq}>
                         <summary className="admin-message-meta">
@@ -315,12 +323,34 @@ export function AdminDashboard() {
                         <p>{message.content}</p>
                       </details>
                     ) : (
-                      <article className={`admin-message ${message.role}`} key={message.seq}>
+                      // The answer to a question is the visitor speaking, so
+                      // it reads as one of their messages.
+                      <article
+                        className={`admin-message ${message.role === "tool" ? "user" : message.role}`}
+                        key={message.seq}
+                      >
                         <div className="admin-message-meta">
-                          <span>{message.role === "user" ? "Visitor" : message.role === "assistant" ? "Assistant" : "Summary"}</span>
+                          <span>
+                            {message.role === "tool"
+                              ? "Visitor · picked an option"
+                              : message.role === "user"
+                                ? "Visitor"
+                                : message.role === "assistant"
+                                  ? "Assistant"
+                                  : "Summary"}
+                          </span>
                           <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
                         </div>
-                        <p>{message.content}</p>
+                        {message.content.trim().length > 0 ? <p>{message.content}</p> : null}
+                        {message.question ? (
+                          <p>
+                            {message.question.question}
+                            {"\n"}
+                            {message.question.options
+                              .map((option) => `• ${option}`)
+                              .join("\n")}
+                          </p>
+                        ) : null}
                       </article>
                     ),
                   )}
